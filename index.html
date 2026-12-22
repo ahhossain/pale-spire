@@ -47,13 +47,22 @@
   <!-- CLICKABLE STATUS & DAMAGE FORMULA INSPECTOR POPOVER -->
   <div class="codex-popover" id="codexPopover"></div>
 
-  <!-- FLOATING BOTTOM MATTE RPG ACTION DOCK -->
-  <div class="action-dock hidden" id="actionDock">
-    <div class="portraits-row" id="portraitsRow"></div>
-    <div class="dock-sep"></div>
-    <div class="skills-row" id="skillsRow"></div>
-    <div class="dock-sep"></div>
-    <button class="end-btn" id="endBtn" title="End Turn (Space)"></button>
+  <!-- FLOATING BOTTOM MATTE RPG COMBAT HUD (Stats Left · Skills Center · Statuses Right) -->
+  <div class="combat-bottom-hud hidden" id="combatBottomHud">
+    <div class="hud-wing stats-wing" id="unitStatsPanel"></div>
+
+    <div class="dock-center-wrap">
+      <div class="aim-banner" id="aimBanner"></div>
+      <div class="action-dock" id="actionDock">
+        <div class="portraits-row" id="portraitsRow"></div>
+        <div class="dock-sep"></div>
+        <div class="skills-row" id="skillsRow"></div>
+        <div class="dock-sep"></div>
+        <button class="end-btn" id="endBtn" title="End Turn (Space)"></button>
+      </div>
+    </div>
+
+    <div class="hud-wing status-wing" id="unitStatusPanel"></div>
   </div>
 
   <!-- ===== SPIRE ASCENT MAP ===== -->
@@ -61,7 +70,7 @@
     <div class="map-shell">
       <div>
         <div class="shell-title">THE PALE SPIRE</div>
-        <div class="shell-sub">Harvest Saltglass from Spire beasts · Trade at the Salt-Ledger · Click any colored status to inspect exact damage formulas.</div>
+        <div class="shell-sub">Harvest Saltglass from Spire beasts · Click any hero or enemy to inspect full stats &amp; statuses · Click a skill, then pick its target.</div>
       </div>
       <div class="spire-ladder" id="spireLadder"></div>
     </div>

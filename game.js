@@ -160,12 +160,35 @@
     heroes: [],
     enemies: [],
     selectedHero: 0,
-    targetEnemy: 0,
+    inspected: { type: "hero", idx: 0 },
+    armedSkill: null,
+    hoverTarget: null,
     shopStock: [],
     shopHero: 0,
     rerollCost: 30,
     busy: false,
     eclipseUsed: false
+  };
+
+  const getArmedSkill = () => {
+    if (!state.armedSkill || state.mode !== "COMBAT" || state.busy) return null;
+    const { heroIdx, skillIdx } = state.armedSkill;
+    const hero = state.heroes[heroIdx];
+    const skill = hero?.skills?.[skillIdx];
+    if (!hero || !skill || hero.hp <= 0 || hero.acted || state.aether < skill.cost) return null;
+    return { hero, skill, heroIdx, skillIdx };
+  };
+
+  const getPreviewEnemy = () => {
+    if (state.hoverTarget?.type === "enemy") {
+      const e = state.enemies[state.hoverTarget.idx];
+      if (e && e.hp > 0) return e;
+    }
+    if (state.inspected?.type === "enemy") {
+      const e = state.enemies[state.inspected.idx];
+      if (e && e.hp > 0) return e;
+    }
+    return state.enemies.find(e => e.hp > 0) || null;
   };
 
   const makeHero = (tpl) => ({
@@ -233,7 +256,7 @@
       openCodex(key);
       return;
     }
-    if (codexEl.classList.contains("open") && !ev.target.closest("#codexPopover") && !ev.target.closest("#codexBtn") && !ev.target.closest(".stat-chip") && !ev.target.closest(".poise-row") && !ev.target.closest(".intent-badge")) {
+    if (codexEl.classList.contains("open") && !ev.target.closest("#codexPopover") && !ev.target.closest("#codexBtn") && !ev.target.closest(".stat-chip") && !ev.target.closest(".poise-row") && !ev.target.closest(".intent-badge") && !ev.target.closest(".ws-cell") && !ev.target.closest(".ws-pill")) {
       codexEl.classList.remove("open");
     }
   });
@@ -295,30 +318,142 @@
   window.addEventListener("resize", resize);
 
   const heroPos = (i) => {
-    const xs = [0.18, 0.285, 0.39], ys = [0.63, 0.70, 0.64];
+    const xs = [0.18, 0.285, 0.39], ys = [0.59, 0.65, 0.60];
     return { x: W * xs[i], y: H * ys[i] };
   };
   const enemyPos = (i, count) => {
-    if (count === 1) return { x: W * 0.72, y: H * 0.65 };
-    if (count === 2) return { x: W * (i === 0 ? 0.63 : 0.79), y: H * (i === 0 ? 0.66 : 0.62) };
-    const xs = [0.60, 0.725, 0.84], ys = [0.62, 0.70, 0.61];
+    if (count === 1) return { x: W * 0.72, y: H * 0.61 };
+    if (count === 2) return { x: W * (i === 0 ? 0.63 : 0.79), y: H * (i === 0 ? 0.62 : 0.58) };
+    const xs = [0.60, 0.725, 0.84], ys = [0.59, 0.65, 0.58];
     return { x: W * xs[i], y: H * ys[i] };
   };
-  const unitHeight = (u) => Math.min(H * (u.isBoss ? 0.37 : 0.28), W * (u.isBoss ? 0.28 : 0.22), u.isBoss ? 240 : 185);
+  const unitHeight = (u) => Math.min(H * (u.isBoss ? 0.35 : 0.27), W * (u.isBoss ? 0.27 : 0.21), u.isBoss ? 230 : 180);
 
-  canvas.addEventListener("click", (ev) => {
-    if (state.mode !== "COMBAT" || state.busy) return;
-    const mx = ev.clientX, my = ev.clientY;
+  const hitTestUnits = (mx, my) => {
+    let best = null, bestDist = Infinity;
     state.enemies.forEach((e, idx) => {
       if (e.hp <= 0) return;
       const p = enemyPos(idx, state.enemies.length);
-      if (Math.hypot(mx - p.x, my - (p.y - 45)) < 85) { state.targetEnemy = idx; SFX.ui(); syncDock(); syncUnitPlates(); }
+      const dh = unitHeight(e);
+      const d = Math.hypot((mx - p.x) * 1.15, my - (p.y - dh * 0.48));
+      const rad = Math.max(76, dh * 0.58);
+      if (d < rad && d < bestDist) { bestDist = d; best = { type: "enemy", idx }; }
     });
     state.heroes.forEach((h, idx) => {
       if (h.hp <= 0) return;
       const p = heroPos(idx);
-      if (Math.hypot(mx - p.x, my - (p.y - 45)) < 75) { state.selectedHero = idx; SFX.ui(); syncDock(); syncUnitPlates(); }
+      const dh = unitHeight(h);
+      const d = Math.hypot((mx - p.x) * 1.15, my - (p.y - dh * 0.48));
+      const rad = Math.max(70, dh * 0.55);
+      if (d < rad && d < bestDist) { bestDist = d; best = { type: "hero", idx }; }
     });
+    return best;
+  };
+
+  const inspectUnit = (type, idx) => {
+    state.inspected = { type, idx };
+    if (type === "hero") {
+      state.selectedHero = idx;
+      if (state.armedSkill && state.armedSkill.heroIdx !== idx) {
+        state.armedSkill = null;
+        state.hoverTarget = null;
+      }
+    }
+    SFX.ui();
+    syncDock();
+    syncUnitPlates();
+  };
+
+  const cancelAim = (silent = false) => {
+    if (!state.armedSkill) return;
+    state.armedSkill = null;
+    state.hoverTarget = null;
+    if (!silent) SFX.ui();
+    setToast("Your Turn — Click a hero or enemy to inspect, or click a skill to aim.");
+    syncDock();
+    syncUnitPlates();
+  };
+
+  const armSkill = (hIdx, sIdx) => {
+    if (state.busy || state.mode !== "COMBAT") return;
+    const h = state.heroes[hIdx], sk = h?.skills?.[sIdx];
+    if (!h || !sk || h.acted || h.hp <= 0 || state.aether < sk.cost) return;
+    if (state.armedSkill && state.armedSkill.heroIdx === hIdx && state.armedSkill.skillIdx === sIdx) {
+      cancelAim();
+      return;
+    }
+    state.selectedHero = hIdx;
+    state.inspected = { type: "hero", idx: hIdx };
+    state.armedSkill = { heroIdx: hIdx, skillIdx: sIdx };
+    state.hoverTarget = null;
+    tipEl.classList.remove("open");
+    SFX.ui();
+    if (sk.target === "squad") setToast(`Aiming ${sk.name} (ALL ALLIES) — Click any hero to cast, or Esc to cancel.`);
+    else if (sk.target === "all") setToast(`Aiming ${sk.name} (ALL ENEMIES) — Click any enemy to unleash, or Esc to cancel.`);
+    else if (sk.target === "random") setToast(`Aiming ${sk.name} (RANDOM ×${sk.hits || 1}) — Click any enemy to unleash, or Esc to cancel.`);
+    else setToast(`Aiming ${sk.name} — Click a highlighted enemy to strike, or Esc to cancel.`);
+    syncDock();
+    syncUnitPlates();
+  };
+
+  const updateHoverIndicatorDom = () => {
+    const armed = getArmedSkill();
+    platesLayer.querySelectorAll(".target-ind").forEach(el => {
+      if (!armed || !state.hoverTarget) { el.classList.remove("hovered"); return; }
+      const t = armed.skill.target;
+      if (t === "all" || t === "random") el.classList.toggle("hovered", state.hoverTarget.type === "enemy");
+      else if (t === "squad") el.classList.toggle("hovered", state.hoverTarget.type === "hero");
+      else el.classList.toggle("hovered", el.dataset.ttype === state.hoverTarget.type && Number(el.dataset.tidx) === state.hoverTarget.idx);
+    });
+  };
+
+  canvas.addEventListener("mousemove", (ev) => {
+    if (state.mode !== "COMBAT" || state.busy) return;
+    const armed = getArmedSkill();
+    if (!armed) {
+      if (state.hoverTarget) { state.hoverTarget = null; }
+      return;
+    }
+    const hit = hitTestUnits(ev.clientX, ev.clientY);
+    const valid = hit && (armed.skill.target === "squad" ? hit.type === "hero" : hit.type === "enemy");
+    const next = valid ? hit : null;
+    const changed = (next?.type !== state.hoverTarget?.type) || (next?.idx !== state.hoverTarget?.idx);
+    if (changed) {
+      state.hoverTarget = next;
+      updateHoverIndicatorDom();
+    }
+  });
+
+  canvas.addEventListener("contextmenu", (ev) => {
+    if (state.mode === "COMBAT" && state.armedSkill) {
+      ev.preventDefault();
+      cancelAim();
+    }
+  });
+
+  canvas.addEventListener("click", (ev) => {
+    if (state.mode !== "COMBAT" || state.busy) return;
+    const hit = hitTestUnits(ev.clientX, ev.clientY);
+    const armed = getArmedSkill();
+    if (armed) {
+      if (armed.skill.target === "squad") {
+        if (hit?.type === "hero") { runSkill(armed.heroIdx, armed.skillIdx, hit.idx); return; }
+        cancelAim();
+        return;
+      }
+      if (hit?.type === "enemy") {
+        runSkill(armed.heroIdx, armed.skillIdx, hit.idx);
+        return;
+      }
+      if (hit?.type === "hero") {
+        state.armedSkill = null; state.hoverTarget = null;
+        inspectUnit("hero", hit.idx);
+        return;
+      }
+      cancelAim();
+      return;
+    }
+    if (hit) inspectUnit(hit.type, hit.idx);
   });
 
   const drawTinted = (img, dx, dy, dw, dh, flashAmt, flashCol) => {
@@ -338,7 +473,7 @@
     }
   };
 
-  const drawUnit = (u, x, y, isEnemy, isSelected, time) => {
+  const drawUnit = (u, x, y, isEnemy, isInspected, targetMode, isHovered, time) => {
     if (u.hp <= 0) return;
     const img = IMAGES[u.sprite];
     const dh = unitHeight(u);
@@ -359,7 +494,32 @@
     ctx.ellipse(x + u.ox, y + 6, Math.max(30, dw * 0.38), 11, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    if (isSelected) {
+    if (targetMode) {
+      const pulse = Math.sin(time * 7) * 3.5;
+      const rx = Math.max(40, dw * 0.48) + pulse;
+      const ry = 15 + pulse * 0.3;
+      const col = targetMode === "all" ? "#7cd4e8" : targetMode === "random" ? "#e2bd73" : targetMode === "squad" ? "#82c49e" : "#e06d74";
+      ctx.fillStyle = isHovered ? `${col}38` : `${col}1d`;
+      ctx.beginPath();
+      ctx.ellipse(x + u.ox, y + 6, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = isHovered ? "#fff4dc" : col;
+      ctx.lineWidth = isHovered ? 3.2 : 2.4;
+      if (targetMode === "random") ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      ctx.ellipse(x + u.ox, y + 6, rx, ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      if (targetMode === "all") {
+        ctx.strokeStyle = col; ctx.globalAlpha = 0.65; ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.ellipse(x + u.ox, y + 6, rx + 7, ry + 3, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+    } else if (isInspected) {
       const col = isEnemy ? "#c95c63" : "#c9a66b";
       ctx.strokeStyle = col; ctx.lineWidth = 2.4;
       ctx.beginPath();
@@ -385,16 +545,39 @@
     }
   };
 
-  // ===== INTERACTIVE BATTLEFIELD UNIT PLATES (Clickable Statuses, ARM, MR, Poise, Intents!) =====
+  // ===== INTERACTIVE BATTLEFIELD UNIT PLATES (Clickable Statuses, ARM, MR, Poise, Intents, Target Indicators!) =====
   const platesLayer = document.getElementById("unitPlatesLayer");
   const syncUnitPlates = () => {
     platesLayer.innerHTML = "";
     if (state.mode !== "COMBAT") return;
+    const armed = getArmedSkill();
+    const typeSym = { PHYS: "⚔", MAGIC: "✦", TRUE: "◆", SUP: "🛡" };
 
     // Heroes
     state.heroes.forEach((h, i) => {
       if (h.hp <= 0) return;
       const p = heroPos(i), st = getHeroStats(h);
+      const dh = unitHeight(h);
+
+      // Squad skill target indicator ABOVE living heroes
+      if (armed && armed.skill.target === "squad") {
+        const sk = armed.skill;
+        const hst = getHeroStats(armed.hero);
+        const amp = hst.specials.has("healAmp25") ? 1.25 : 1;
+        const wardAmt = Math.round(hst.mag * (sk.squadWardMagRatio || 1) * amp);
+        const ind = document.createElement("button");
+        ind.className = `target-ind squad${state.hoverTarget?.type === "hero" ? " hovered" : ""}`;
+        ind.dataset.ttype = "hero";
+        ind.dataset.tidx = String(i);
+        ind.style.left = `${p.x}px`;
+        ind.style.top = `${Math.max(92, p.y - dh - 14)}px`;
+        ind.innerHTML = `<span>🛡 ALL ALLIES</span><span class="ti-sub">Click any hero · +${wardAmt} 🛡</span>`;
+        ind.onmouseenter = () => { state.hoverTarget = { type: "hero", idx: i }; updateHoverIndicatorDom(); };
+        ind.onmouseleave = () => { state.hoverTarget = null; updateHoverIndicatorDom(); };
+        ind.onclick = (ev) => { ev.stopPropagation(); runSkill(armed.heroIdx, armed.skillIdx, i); };
+        platesLayer.appendChild(ind);
+      }
+
       const plate = document.createElement("div");
       plate.className = "unit-plate";
       plate.style.left = `${p.x}px`;
@@ -408,6 +591,13 @@
         <div class="up-hp-num">${Math.ceil(h.hp)}/${st.maxHp}${h.ward > 0 ? ` <span style="color:var(--c-shield)">+${Math.ceil(h.ward)}</span>` : ""}</div>
         <div class="up-chips"></div>
       `;
+      plate.onclick = (ev) => {
+        if (ev.target.closest(".stat-chip")) return;
+        ev.stopPropagation();
+        if (armed && armed.skill.target === "squad") { runSkill(armed.heroIdx, armed.skillIdx, i); return; }
+        if (armed) { state.armedSkill = null; state.hoverTarget = null; }
+        inspectUnit("hero", i);
+      };
       const chips = plate.querySelector(".up-chips");
 
       // Clickable Grit / Sanctuary / Shield status chips on Heroes!
@@ -441,10 +631,46 @@
       const p = enemyPos(i, state.enemies.length);
       const def = getEnemyDef(e);
       const dh = unitHeight(e);
+      const isAimingEnemies = armed && armed.skill.target !== "squad";
+
+      // Target Indicator ABOVE Enemy when aiming a skill!
+      if (isAimingEnemies) {
+        const sk = armed.skill;
+        const mode = sk.target === "all" ? "all" : sk.target === "random" ? "random" : "single";
+        const est = estSkillDmg(armed.hero, sk, e);
+        const hits = sk.hits || 1;
+        const estStr = mode === "random"
+          ? `${typeSym[sk.dmgType]} ${est}/hit`
+          : hits > 1
+            ? `${typeSym[sk.dmgType]} ${est}×${hits}`
+            : `${typeSym[sk.dmgType]} ${est}`;
+        let topLabel = "▼ TARGET";
+        let subLabel = estStr;
+        if (mode === "single" && sk.shattersFrost && e.statuses.FROST) topLabel = "▼ SHATTER!";
+        else if (mode === "all") {
+          topLabel = (sk.meltsFrost && e.statuses.FROST) ? "✦ ALL · MELT!" : "✦ ALL ENEMIES";
+          subLabel = `Click any foe · ${estStr}`;
+        } else if (mode === "random") {
+          topLabel = `✦ RANDOM ×${hits}`;
+          subLabel = `Click any foe · ${estStr}`;
+        }
+        const isHov = state.hoverTarget?.type === "enemy" && (mode !== "single" || state.hoverTarget.idx === i);
+        const ind = document.createElement("button");
+        ind.className = `target-ind ${mode}${isHov ? " hovered" : ""}`;
+        ind.dataset.ttype = "enemy";
+        ind.dataset.tidx = String(i);
+        ind.style.left = `${p.x}px`;
+        ind.style.top = `${Math.max(94, p.y - dh - 36)}px`;
+        ind.innerHTML = `<span>${topLabel}</span><span class="ti-sub">${subLabel}</span>`;
+        ind.onmouseenter = () => { state.hoverTarget = { type: "enemy", idx: i }; updateHoverIndicatorDom(); };
+        ind.onmouseleave = () => { state.hoverTarget = null; updateHoverIndicatorDom(); };
+        ind.onclick = (ev) => { ev.stopPropagation(); runSkill(armed.heroIdx, armed.skillIdx, i); };
+        platesLayer.appendChild(ind);
+      }
 
       // Clickable Intent Badge ABOVE Enemy
       const intentEl = document.createElement("button");
-      intentEl.className = "intent-badge";
+      intentEl.className = `intent-badge${isAimingEnemies ? " dimmed" : ""}`;
       const ic = e.broken ? "var(--c-poise)" : e.intent.dmgType === "TRUE" ? "var(--c-true)" : e.intent.dmgType === "MAGIC" ? "var(--c-magic)" : e.intent.type === "ward" ? "var(--c-shield)" : "var(--crimson)";
       intentEl.style.borderColor = ic;
       intentEl.style.color = ic;
@@ -454,6 +680,7 @@
       intentEl.title = e.broken ? "Stunned this turn" : `${e.intent.label} (${e.atk} ATK)`;
       intentEl.onclick = (ev) => {
         ev.stopPropagation();
+        if (isAimingEnemies) { runSkill(armed.heroIdx, armed.skillIdx, i); return; }
         if (e.broken) openCodex("POISE", { unit: e });
         else if (e.intent.type === "ward") openCodex("SHIELD", { unit: e });
         else openCodex(e.intent.dmgType === "TRUE" ? "TRUE DMG" : e.intent.dmgType === "MAGIC" ? "MAGIC" : "PHYSICAL");
@@ -474,6 +701,12 @@
         <div class="poise-row" title="Click to inspect POISE"></div>
         <div class="up-chips"></div>
       `;
+      plate.onclick = (ev) => {
+        if (ev.target.closest(".stat-chip") || ev.target.closest(".poise-row")) return;
+        ev.stopPropagation();
+        if (isAimingEnemies) { runSkill(armed.heroIdx, armed.skillIdx, i); return; }
+        inspectUnit("enemy", i);
+      };
 
       // Clickable Poise pips
       const pRow = plate.querySelector(".poise-row");
@@ -521,6 +754,7 @@
 
       platesLayer.appendChild(plate);
     });
+    syncUnitWings();
   };
 
   // ===== RENDER LOOP =====
@@ -608,19 +842,52 @@
       ctx.beginPath(); ctx.arc(m.x, m.y, m.s, 0, Math.PI * 2); ctx.fill();
     }
 
+    const armed = getArmedSkill();
+    // Draw linking sweep line across all living enemies when aiming an ALL or RANDOM enemy skill!
+    if (armed && (armed.skill.target === "all" || armed.skill.target === "random")) {
+      const alivePts = state.enemies
+        .map((e, i) => ({ e, p: enemyPos(i, state.enemies.length) }))
+        .filter(x => x.e.hp > 0);
+      if (alivePts.length > 1) {
+        const isAll = armed.skill.target === "all";
+        ctx.save();
+        ctx.strokeStyle = isAll ? "rgba(124, 212, 232, 0.7)" : "rgba(226, 189, 115, 0.65)";
+        ctx.lineWidth = isAll ? 3.2 : 2.2;
+        ctx.setLineDash(isAll ? [10, 6] : [5, 8]);
+        ctx.lineDashOffset = -t * 36;
+        ctx.beginPath();
+        alivePts.forEach((pt, idx) => {
+          if (idx === 0) ctx.moveTo(pt.p.x, pt.p.y + 6);
+          else ctx.lineTo(pt.p.x, pt.p.y + 6);
+        });
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+    }
+
     const units = [];
     state.heroes.forEach((h, i) => {
       const p = heroPos(i);
-      units.push({ u: h, x: p.x, y: p.y, isEnemy: false, sel: state.mode === "COMBAT" && i === state.selectedHero && !h.acted });
+      const isInspected = state.mode === "COMBAT" && state.inspected?.type === "hero" && state.inspected.idx === i;
+      const targetMode = (armed && armed.skill.target === "squad" && h.hp > 0) ? "squad" : null;
+      const isHovered = !!targetMode && state.hoverTarget?.type === "hero";
+      units.push({ u: h, x: p.x, y: p.y, isEnemy: false, isInspected, targetMode, isHovered });
     });
     if (state.mode === "COMBAT") {
       state.enemies.forEach((e, i) => {
         const p = enemyPos(i, state.enemies.length);
-        units.push({ u: e, x: p.x, y: p.y, isEnemy: true, sel: i === state.targetEnemy });
+        const isInspected = state.inspected?.type === "enemy" && state.inspected.idx === i;
+        let targetMode = null;
+        if (armed && armed.skill.target !== "squad" && e.hp > 0) {
+          targetMode = armed.skill.target === "all" ? "all" : armed.skill.target === "random" ? "random" : "single";
+        }
+        const isHovered = !!targetMode && state.hoverTarget?.type === "enemy" && (targetMode !== "single" || state.hoverTarget.idx === i);
+        units.push({ u: e, x: p.x, y: p.y, isEnemy: true, isInspected, targetMode, isHovered });
       });
     }
     units.sort((a, b) => a.y - b.y);
-    units.forEach(d => drawUnit(d.u, d.x, d.y, d.isEnemy, d.sel, t));
+    units.forEach(d => drawUnit(d.u, d.x, d.y, d.isEnemy, d.isInspected, d.targetMode, d.isHovered, t));
 
     for (const b of fx.beams) {
       const a = 1 - b.life / b.dur;
@@ -699,24 +966,201 @@
     document.getElementById("floorNum").textContent = `F${Math.min(6, state.floor)}/6`;
     document.getElementById("saltNum").textContent = state.shards;
     const combatHud = document.getElementById("combatCenterHud");
-    const dock = document.getElementById("actionDock");
+    const bottomHud = document.getElementById("combatBottomHud");
     const toast = document.getElementById("toastBanner");
     if (state.mode === "COMBAT") {
       combatHud.classList.remove("hidden");
-      dock.classList.remove("hidden");
+      bottomHud.classList.remove("hidden");
       toast.style.display = "block";
     } else {
       combatHud.classList.add("hidden");
-      dock.classList.add("hidden");
+      bottomHud.classList.add("hidden");
       toast.style.display = "none";
       tipEl.classList.remove("open");
       platesLayer.innerHTML = "";
     }
   };
 
+  // ===== BOTTOM-LEFT UNIT STATS & BOTTOM-RIGHT STATUSES WINGS =====
+  const ensureInspectedValid = () => {
+    if (!state.inspected) state.inspected = { type: "hero", idx: state.selectedHero };
+    if (state.inspected.type === "enemy") {
+      const e = state.enemies[state.inspected.idx];
+      if (!e || e.hp <= 0) state.inspected = { type: "hero", idx: state.selectedHero };
+    }
+    if (state.inspected.type === "hero") {
+      const h = state.heroes[state.inspected.idx];
+      if (!h || h.hp <= 0) {
+        const alive = state.heroes.findIndex(hr => hr.hp > 0);
+        state.inspected = { type: "hero", idx: alive >= 0 ? alive : 0 };
+      }
+    }
+  };
+
+  const syncUnitWings = () => {
+    const statsPanel = document.getElementById("unitStatsPanel");
+    const statusPanel = document.getElementById("unitStatusPanel");
+    if (state.mode !== "COMBAT") {
+      statsPanel.innerHTML = "";
+      statusPanel.innerHTML = "";
+      return;
+    }
+    ensureInspectedValid();
+
+    if (state.inspected.type === "enemy") {
+      const e = state.enemies[state.inspected.idx];
+      const def = getEnemyDef(e);
+      statsPanel.className = "hud-wing stats-wing is-enemy";
+      statusPanel.className = "hud-wing status-wing is-enemy";
+
+      statsPanel.innerHTML = `
+        <div class="wing-head">
+          <span class="wing-name" style="color:var(--crimson)">${e.name}</span>
+          <span class="wing-role">${e.isBoss ? "SUMMIT BOSS" : "ENEMY"}</span>
+        </div>
+        <div class="wing-stats-grid">
+          <div class="ws-cell"><span>HP</span><b>${Math.ceil(e.hp)}/${e.maxHp}</b></div>
+          <div class="ws-cell clickable" data-wing-kw="PHYSICAL"><span>ATK</span><b style="color:var(--c-phys)">${e.atk}</b></div>
+          <div class="ws-cell clickable" data-wing-kw="ARMOR"><span>ARM</span><b style="color:${e.statuses.SUNDER ? "var(--c-sunder)" : "#d4b594"}">${def.armor}</b></div>
+          <div class="ws-cell clickable" data-wing-kw="MR"><span>MR</span><b style="color:${e.statuses.HEX ? "var(--c-hex)" : "var(--c-magic)"}">${def.mr}</b></div>
+          <div class="ws-cell clickable" data-wing-kw="POISE"><span>POISE</span><b style="color:var(--c-poise)">${e.poise}/${e.maxPoise}</b></div>
+          <div class="ws-cell"><span>SALT</span><b style="color:var(--salt)">◆ ${e.shards}</b></div>
+        </div>
+      `;
+      statsPanel.querySelectorAll("[data-wing-kw]").forEach(el => {
+        el.onclick = (ev) => {
+          ev.stopPropagation();
+          openCodex(el.dataset.wingKw, { unit: e, effArmor: def.armor, effMr: def.mr });
+        };
+      });
+
+      const ic = e.broken ? "var(--c-poise)" : e.intent.dmgType === "TRUE" ? "var(--c-true)" : e.intent.dmgType === "MAGIC" ? "var(--c-magic)" : e.intent.type === "ward" ? "var(--c-shield)" : "var(--crimson)";
+      statusPanel.innerHTML = `
+        <div class="wing-head">
+          <span class="wing-name">STATUSES</span>
+          <span class="wing-role" style="color:var(--crimson)">${e.name}</span>
+        </div>
+        <div class="wing-status-list" id="wingStatusList"></div>
+        <div class="ws-note">
+          <span><b style="color:var(--muted)">Next:</b> <span style="color:${ic};font-weight:800">${e.broken ? "STUNNED" : formatEnemyIntent(e, e.intent)}</span></span>
+          <span style="opacity:0.72;font-size:9px">${e.broken ? "Poise Broken" : e.intent.label}</span>
+        </div>
+      `;
+      const list = statusPanel.querySelector("#wingStatusList");
+      let count = 0;
+      if (e.broken) {
+        count++;
+        const b = document.createElement("button");
+        b.className = "ws-pill"; b.style.color = "var(--c-poise)"; b.style.borderColor = "var(--c-poise)";
+        b.innerHTML = `POISE BROKEN <span class="ws-sub">Stunned</span>`;
+        b.onclick = (ev) => { ev.stopPropagation(); openCodex("POISE", { unit: e }); };
+        list.appendChild(b);
+      }
+      if (e.ward > 0) {
+        count++;
+        const b = document.createElement("button");
+        b.className = "ws-pill"; b.style.color = "var(--c-shield)"; b.style.borderColor = "var(--c-shield)";
+        b.innerHTML = `SHIELD <span class="ws-sub">${Math.ceil(e.ward)}</span>`;
+        b.onclick = (ev) => { ev.stopPropagation(); openCodex("SHIELD", { unit: e }); };
+        list.appendChild(b);
+      }
+      Object.entries(e.statuses).forEach(([k, v]) => {
+        if (!v) return;
+        count++;
+        const entry = CODEX[k];
+        const b = document.createElement("button");
+        b.className = "ws-pill";
+        b.style.color = entry ? entry.color : "var(--ink)";
+        b.style.borderColor = entry ? entry.color : "var(--line)";
+        const sub = (k === "BLEED" || k === "BURN") ? `×${v}` : (k === "SUNDER" || k === "HEX") ? `${v}t` : "";
+        b.innerHTML = `${k}${sub ? ` <span class="ws-sub">${sub}</span>` : ""}`;
+        b.onclick = (ev) => { ev.stopPropagation(); openCodex(k, { unit: e, stacks: v, effArmor: def.armor, effMr: def.mr }); };
+        list.appendChild(b);
+      });
+      if (!count) list.innerHTML = `<span class="ws-empty">No active statuses</span>`;
+      return;
+    }
+
+    // Hero inspection
+    const h = state.heroes[state.inspected.idx];
+    const st = getHeroStats(h);
+    statsPanel.className = "hud-wing stats-wing";
+    statsPanel.style.borderLeftColor = h.color;
+    statusPanel.className = "hud-wing status-wing";
+    statusPanel.style.borderRightColor = h.color;
+
+    statsPanel.innerHTML = `
+      <div class="wing-head">
+        <span class="wing-name" style="color:${h.color}">${h.name}</span>
+        <span class="wing-role">${h.role} · ${h.title}</span>
+      </div>
+      <div class="wing-stats-grid">
+        <div class="ws-cell"><span>HP</span><b>${Math.ceil(h.hp)}/${st.maxHp}</b></div>
+        <div class="ws-cell clickable" data-wing-kw="PHYSICAL"><span>ATK</span><b style="color:var(--c-phys)">${st.atk}</b></div>
+        <div class="ws-cell clickable" data-wing-kw="MAGIC"><span>MAG</span><b style="color:var(--c-magic)">${st.mag}</b></div>
+        <div class="ws-cell clickable" data-wing-kw="ARMOR"><span>ARM</span><b style="color:#d4b594">${st.armor}</b></div>
+        <div class="ws-cell clickable" data-wing-kw="MR"><span>MR</span><b style="color:var(--c-magic)">${st.mr}</b></div>
+        <div class="ws-cell"><span>CRIT</span><b>${Math.round(st.crit * 100)}%</b></div>
+      </div>
+    `;
+    statsPanel.querySelectorAll("[data-wing-kw]").forEach(el => {
+      el.onclick = (ev) => {
+        ev.stopPropagation();
+        openCodex(el.dataset.wingKw, { unit: h, effArmor: st.armor, effMr: st.mr });
+      };
+    });
+
+    statusPanel.innerHTML = `
+      <div class="wing-head">
+        <span class="wing-name">STATUSES &amp; BUFFS</span>
+        <span class="wing-role" style="color:${h.color}">${h.name}</span>
+      </div>
+      <div class="wing-status-list" id="wingStatusList"></div>
+      <div class="ws-note">
+        <span><b style="color:var(--brass)">Passive:</b> ${h.passive.name}</span>
+        <span style="color:${h.acted ? "var(--muted)" : "var(--sage)"};font-weight:800;font-size:9px">${h.acted ? "ACTED" : "READY"}</span>
+      </div>
+    `;
+    const list = statusPanel.querySelector("#wingStatusList");
+    let count = 0;
+    if (h.ward > 0) {
+      count++;
+      const b = document.createElement("button");
+      b.className = "ws-pill"; b.style.color = "var(--c-shield)"; b.style.borderColor = "var(--c-shield)";
+      b.innerHTML = `SHIELD <span class="ws-sub">${Math.ceil(h.ward)}</span>`;
+      b.onclick = (ev) => { ev.stopPropagation(); openCodex("SHIELD", { unit: h }); };
+      list.appendChild(b);
+    }
+    if (h.id === "bram" && h.grit > 0) {
+      count++;
+      const b = document.createElement("button");
+      b.className = "ws-pill"; b.style.color = "var(--c-phys)"; b.style.borderColor = "var(--c-phys)";
+      b.innerHTML = `GRIT ${h.grit}/4 <span class="ws-sub">+${h.grit * 10}% ATK</span>`;
+      b.onclick = (ev) => { ev.stopPropagation(); openCodex("GRIT", { unit: h, grit: h.grit }); };
+      list.appendChild(b);
+    }
+    if (h.sanctuaryTurns > 0) {
+      count++;
+      const b = document.createElement("button");
+      b.className = "ws-pill"; b.style.color = "var(--sage)"; b.style.borderColor = "var(--sage)";
+      b.innerHTML = `VIGIL WICK <span class="ws-sub">+25% ARM/MR · ${h.sanctuaryTurns}t</span>`;
+      b.onclick = (ev) => { ev.stopPropagation(); openCodex("ARMOR", { unit: h, effArmor: st.armor, effMr: st.mr }); };
+      list.appendChild(b);
+    }
+    if (h.kilnHeartStacks > 0) {
+      count++;
+      const b = document.createElement("button");
+      b.className = "ws-pill"; b.style.color = "var(--unique)"; b.style.borderColor = "var(--unique)";
+      b.innerHTML = `HEART ×${h.kilnHeartStacks} <span class="ws-sub">+${h.kilnHeartStacks * 12}%</span>`;
+      b.onclick = (ev) => { ev.stopPropagation(); openCodex("PHYSICAL", { unit: h, effArmor: st.armor, effMr: st.mr }); };
+      list.appendChild(b);
+    }
+    if (!count) list.innerHTML = `<span class="ws-empty">No active buffs</span>`;
+  };
+
   // ===== SPIRE MAP =====
   const openMap = () => {
-    state.mode = "MAP"; state.busy = false;
+    state.mode = "MAP"; state.busy = false; state.armedSkill = null; state.hoverTarget = null;
     closeOverlays(); updateTopHud();
     const lad = document.getElementById("spireLadder");
     lad.innerHTML = "";
@@ -751,15 +1195,12 @@
   };
 
   // ===== COMBAT =====
-  const ensureTarget = () => {
-    if (!state.enemies[state.targetEnemy] || state.enemies[state.targetEnemy].hp <= 0) {
-      const idx = state.enemies.findIndex(e => e.hp > 0);
-      state.targetEnemy = idx >= 0 ? idx : 0;
-    }
-  };
   const selectReadyHero = () => {
     const idx = state.heroes.findIndex(h => h.hp > 0 && !h.acted);
-    if (idx >= 0) state.selectedHero = idx;
+    if (idx >= 0) {
+      state.selectedHero = idx;
+      state.inspected = { type: "hero", idx };
+    }
   };
 
   const startCombat = (nd) => {
@@ -789,8 +1230,9 @@
       if (st.specials.has("startAether1")) extraAether += 1;
     });
     state.aether = Math.min(state.maxAether, 5 + extraAether);
-    state.chain = 1.0; state.selectedHero = 0; state.targetEnemy = 0; state.busy = false; state.eclipseUsed = false;
-    setToast(`${nd.name} — Click any status, ARM, or MR badge on a fighter to see how it scales.`);
+    state.chain = 1.0; state.selectedHero = 0; state.inspected = { type: "hero", idx: 0 };
+    state.armedSkill = null; state.hoverTarget = null; state.busy = false; state.eclipseUsed = false;
+    setToast(`${nd.name} — Click a hero or enemy to inspect stats, or click a skill then pick a target.`);
     updateTopHud(); syncDock(); syncUnitPlates();
   };
 
@@ -816,7 +1258,27 @@
   };
 
   const syncDock = () => {
-    ensureTarget(); updateTopHud();
+    updateTopHud();
+    const armed = getArmedSkill();
+    const aimEl = document.getElementById("aimBanner");
+    if (armed) {
+      const sk = armed.skill;
+      let modeTxt = "SINGLE TARGET", modeBg = "#4a2227", modeCol = "#ffd4d7", hint = "Click a highlighted enemy";
+      if (sk.target === "all") { modeTxt = "ALL ENEMIES"; modeBg = "#193b49"; modeCol = "#d8f4fa"; hint = "Click any enemy to hit all"; }
+      else if (sk.target === "random") { modeTxt = `RANDOM ×${sk.hits || 1}`; modeBg = "#42361c"; modeCol = "#f7e4b6"; hint = "Click any enemy to unleash"; }
+      else if (sk.target === "squad") { modeTxt = "ALL ALLIES"; modeBg = "#1c3b2c"; modeCol = "#d5f5e2"; hint = "Click any hero to cast"; }
+      aimEl.innerHTML = `
+        <span class="aim-mode-tag" style="background:${modeBg};color:${modeCol}">${modeTxt}</span>
+        <span>${sk.name} · <span style="color:var(--muted);font-weight:700">${hint}</span></span>
+        <button class="aim-cancel-btn" id="aimCancelBtn">✕ Cancel</button>
+      `;
+      aimEl.classList.add("open");
+      document.getElementById("aimCancelBtn").onclick = (ev) => { ev.stopPropagation(); cancelAim(); };
+    } else {
+      aimEl.classList.remove("open");
+      aimEl.innerHTML = "";
+    }
+
     const ab = document.getElementById("aetherBar");
     ab.innerHTML = "";
     for (let i = 0; i < state.maxAether; i++) {
@@ -840,7 +1302,7 @@
         ${!h.acted && h.hp > 0 ? `<span class="p-ready"></span>` : ""}
         <div class="p-hp"><div style="width:${hpPct}%;background:${hpPct < 30 ? "var(--crimson)" : "var(--sage)"}"></div></div>
       `;
-      b.onclick = () => { state.selectedHero = i; SFX.ui(); syncDock(); };
+      b.onclick = () => inspectUnit("hero", i);
       b.onmouseenter = () => showTip(`${h.name} · ${h.role}`, `HP ${Math.ceil(h.hp)}/${st.maxHp}`, h.color,
         `ATK ${st.atk} · MAG ${st.mag} · ARMOR ${st.armor} · MR ${st.mr} · Crit ${Math.round(st.crit * 100)}%.`);
       b.onmouseleave = scheduleHideTip;
@@ -849,7 +1311,7 @@
 
     const sr = document.getElementById("skillsRow");
     sr.innerHTML = "";
-    const h = state.heroes[state.selectedHero], tgt = state.enemies[state.targetEnemy];
+    const h = state.heroes[state.selectedHero], tgt = getPreviewEnemy();
     if (h) {
       const hst = getHeroStats(h);
       const pb = document.createElement("button");
@@ -864,16 +1326,17 @@
       const typeSym = { PHYS: "⚔", MAGIC: "✦", TRUE: "◆", SUP: "🛡" };
       const typeName = { PHYS: "PHYSICAL", MAGIC: "MAGIC", TRUE: "TRUE DMG", SUP: "SHIELD" };
       h.skills.forEach((sk, idx) => {
+        const isArmed = armed && armed.heroIdx === state.selectedHero && armed.skillIdx === idx;
         const b = document.createElement("button");
-        b.className = "skill-tile";
+        b.className = `skill-tile${isArmed ? " armed" : ""}`;
         b.style.borderBottomColor = typeCol[sk.dmgType];
         b.disabled = state.busy || h.hp <= 0 || h.acted || state.aether < sk.cost;
 
         let syn = "";
-        if (sk.shattersFrost && tgt && tgt.statuses.FROST) syn = "SHATTER";
+        if (sk.shattersFrost && state.enemies.some(en => en.hp > 0 && en.statuses.FROST)) syn = "SHATTER";
         else if (sk.meltsFrost && state.enemies.some(en => en.hp > 0 && en.statuses.FROST)) syn = "MELT";
         else if (h.id === "bram" && h.grit >= 4 && sk.mult > 0) syn = "TRUE DMG";
-        else if (h.id === "lyra" && tgt && tgt.statuses.HEX && sk.mult > 0) syn = "ECHO";
+        else if (h.id === "lyra" && state.enemies.some(en => en.hp > 0 && en.statuses.HEX) && sk.mult > 0) syn = "ECHO";
 
         const est = estSkillDmg(h, sk, tgt);
         const amp = hst.specials.has("healAmp25") ? 1.25 : 1;
@@ -889,13 +1352,15 @@
           ${ICONS[sk.icon]}
           <span class="t-val" style="color:${typeCol[sk.dmgType]}">${valStr}</span>
         `;
-        b.onclick = () => { tipEl.classList.remove("open"); runSkill(state.selectedHero, idx); };
-        b.onmouseenter = () => showTip(sk.name, `${typeName[sk.dmgType]} · ${sk.cost === 0 ? "+1 Aether" : sk.cost + " Aether"}`, typeCol[sk.dmgType], sk.desc);
+        b.onclick = () => armSkill(state.selectedHero, idx);
+        const tgtTag = sk.target === "all" ? "ALL FOES" : sk.target === "random" ? `RANDOM ×${sk.hits || 1}` : sk.target === "squad" ? "ALL ALLIES" : "1 FOE";
+        b.onmouseenter = () => showTip(sk.name, `${typeName[sk.dmgType]} · ${tgtTag} · ${sk.cost === 0 ? "+1 Aether" : sk.cost + " Aether"}`, typeCol[sk.dmgType], sk.desc);
         b.onmouseleave = scheduleHideTip;
         sr.appendChild(b);
       });
     }
     document.getElementById("endBtn").disabled = state.busy;
+    syncUnitWings();
   };
 
   // ===== COMBAT RESOLUTION =====
@@ -998,11 +1463,13 @@
     await wait(150);
   };
 
-  const runSkill = async (hIdx, sIdx) => {
+  const runSkill = async (hIdx, sIdx, targetIdx = null) => {
     if (state.busy || state.mode !== "COMBAT") return;
     const h = state.heroes[hIdx], sk = h.skills[sIdx];
     if (!h || h.acted || h.hp <= 0 || state.aether < sk.cost) return;
 
+    state.armedSkill = null;
+    state.hoverTarget = null;
     state.busy = true; h.acted = true; state.aether -= sk.cost;
     if (sk.gainAether) state.aether = Math.min(state.maxAether, state.aether + sk.gainAether);
     if (!state.eclipseUsed && sk.cost > 0 && state.heroes.some(hr => hr.hp > 0 && getHeroStats(hr).specials.has("eclipseAura"))) {
@@ -1012,7 +1479,7 @@
 
     const st = getHeroStats(h), hPos = heroPos(hIdx);
     setToast(`${h.name}: ${sk.name}`);
-    syncDock();
+    syncDock(); syncUnitPlates();
 
     if (sk.target === "squad") {
       SFX.buff(); h.sy = 1.16; h.sx = 0.88;
@@ -1032,10 +1499,34 @@
       if (h.id === "sola") await triggerSolaPassive(h, hIdx);
       state.chain = +(state.chain + 0.2).toFixed(2); popChain();
       syncUnitPlates(); await wait(340);
+    } else if (sk.target === "random") {
+      h.ox = sk.dmgType === "PHYS" ? 62 : 24; h.sx = 1.2; h.sy = 0.88;
+      const hits = sk.hits || 1;
+      let raw = (sk.scale === "atk" ? st.atk : st.mag) * sk.mult * state.chain;
+      if (sk.kind === "BASIC" && sk.dmgType === "PHYS" && Object.values(h.gear).some(g => g && g.id === "c_maul")) raw *= 1.15;
+      if (sk.dmgType === "MAGIC" && Object.values(h.gear).some(g => g && g.id === "c_rod")) raw *= 1.15;
+      let totalDealt = 0;
+      for (let hi = 0; hi < hits; hi++) {
+        const alive = state.enemies.map((e, i) => ({ e, i })).filter(x => x.e.hp > 0);
+        if (!alive.length) break;
+        const { e, i } = alive[Math.floor(Math.random() * alive.length)];
+        const ep = enemyPos(i, state.enemies.length);
+        if (hi > 0) await wait(135);
+        if (sk.dmgType === "MAGIC" || sk.dmgType === "TRUE") addBeam(hPos.x + 30, hPos.y - 68, ep.x, ep.y - 52, sk.dmgType === "TRUE" ? "#ebe3ca" : "#6cb6c9");
+        totalDealt += hitEnemy(h, e, i, raw, sk.dmgType, { heavy: sk.heavy, sub: hits > 1 ? `HIT ${hi + 1}/${hits}` : undefined });
+        if (e.statuses.MARK) delete e.statuses.MARK;
+        if (e.hp > 0 && sk.apply) sk.apply.forEach(s => { e.statuses[s] = (s === "BURN" || s === "BLEED") ? Math.min(5, (e.statuses[s] || 0) + 1) : 2; });
+        if (e.hp > 0 && sk.poise) hitPoise(h, e, i, sk.poise);
+      }
+      state.chain = +(state.chain + 0.25).toFixed(2); popChain();
+      syncDock(); syncUnitPlates(); await wait(260);
     } else {
+      const chosenIdx = (targetIdx !== null && state.enemies[targetIdx] && state.enemies[targetIdx].hp > 0)
+        ? targetIdx
+        : state.enemies.findIndex(e => e.hp > 0);
       const targets = sk.target === "all"
         ? state.enemies.map((e, i) => ({ e, i })).filter(x => x.e.hp > 0)
-        : [{ e: state.enemies[state.targetEnemy], i: state.targetEnemy }].filter(x => x.e && x.e.hp > 0);
+        : (chosenIdx >= 0 ? [{ e: state.enemies[chosenIdx], i: chosenIdx }] : []);
       h.ox = sk.dmgType === "PHYS" ? 62 : 24; h.sx = 1.2; h.sy = 0.88;
       if (sk.selfWardArmorRatio) {
         const sw = Math.round(st.armor * sk.selfWardArmorRatio * (st.specials.has("healAmp25") ? 1.25 : 1));
@@ -1130,7 +1621,8 @@
   };
 
   const enemyTurn = async () => {
-    state.busy = true; syncDock();
+    state.armedSkill = null; state.hoverTarget = null;
+    state.busy = true; syncDock(); syncUnitPlates();
     const bramAtk = getHeroStats(state.heroes[0]).atk;
     const lyraMag = getHeroStats(state.heroes[1]).mag;
     for (let i = 0; i < state.enemies.length; i++) {
@@ -1457,17 +1949,20 @@
   document.getElementById("endAgainBtn").onclick = () => { SFX.ui(); initRun(); };
 
   window.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape") { codexEl.classList.remove("open"); return; }
+    if (ev.key === "Escape") {
+      if (codexEl.classList.contains("open")) { codexEl.classList.remove("open"); return; }
+      if (state.armedSkill) { cancelAim(); return; }
+      return;
+    }
     if (state.mode !== "COMBAT" || state.busy) return;
-    if (["1", "2", "3", "4"].includes(ev.key)) runSkill(state.selectedHero, Number(ev.key) - 1);
+    if (["1", "2", "3", "4"].includes(ev.key)) armSkill(state.selectedHero, Number(ev.key) - 1);
     else if (ev.code === "Space") { ev.preventDefault(); enemyTurn(); }
     else if (ev.key === "Tab") {
       ev.preventDefault();
       const alive = state.enemies.map((e, i) => ({ e, i })).filter(x => x.e.hp > 0);
       if (alive.length) {
-        const cur = alive.findIndex(x => x.i === state.targetEnemy);
-        state.targetEnemy = alive[(cur + 1) % alive.length].i;
-        SFX.ui(); syncDock(); syncUnitPlates();
+        const curIdx = state.inspected?.type === "enemy" ? alive.findIndex(x => x.i === state.inspected.idx) : -1;
+        inspectUnit("enemy", alive[(curIdx + 1) % alive.length].i);
       }
     }
   });
