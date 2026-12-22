@@ -1,0 +1,6 @@
+@echo off
+cd /d "%~dp0"
+echo Pulling latest Pale Spire from GitHub (main)...
+git pull --ff-only origin main
+echo Launching Pale Spire in your default browser...
+start "" "%~dp0pale_spire_standalone.html"
