@@ -99,8 +99,8 @@
   // ===== STATS & MITIGATION =====
   const getHeroStats = (h) => {
     const s = { ...h.base };
-    s.armor += (h.bonusArmor || 0) + (h.grit || 0) * 5 + (h.sanctuaryTurns > 0 ? 10 : 0);
-    s.mr += (h.bonusMr || 0) + (h.sanctuaryTurns > 0 ? 10 : 0);
+    s.armor += (h.bonusArmor || 0);
+    s.mr += (h.bonusMr || 0);
     s.atk += (h.bonusAtk || 0);
     s.mag += (h.bonusMag || 0);
     s.maxHp += (h.bonusHp || 0);
@@ -115,6 +115,14 @@
       if (it.stats.crit) s.crit += it.stats.crit;
       if (it.special) specials.add(it.special);
     });
+    if (h.grit) {
+      s.atk = Math.round(s.atk * (1 + h.grit * 0.10));
+      s.armor = Math.round(s.armor * (1 + h.grit * 0.15));
+    }
+    if (h.sanctuaryTurns > 0) {
+      s.armor = Math.round(s.armor * 1.25);
+      s.mr = Math.round(s.mr * 1.25);
+    }
     if (h.kilnHeartStacks) {
       const m = 1 + h.kilnHeartStacks * 0.12;
       s.atk = Math.round(s.atk * m); s.mag = Math.round(s.mag * m);
@@ -129,6 +137,15 @@
     armor: Math.round(e.armor * (e.statuses.SUNDER ? 0.65 : 1)),
     mr: Math.round(e.mr * (e.statuses.HEX ? 0.65 : 1))
   });
+  const getEnemyIntentVal = (e, it) => {
+    if (it.type === "ward") return Math.round((e.armor + e.mr) * (it.amtRatio || 0.55));
+    return Math.round((e.atk || 24) * (it.mult || 1.0));
+  };
+  const formatEnemyIntent = (e, it) => {
+    const val = getEnemyIntentVal(e, it);
+    if (it.type === "ward") return `🛡 +${val} ${it.label.replace(/^🛡\s*\+?/, "")}`;
+    return it.label.replace(/\d+%/, String(val));
+  };
 
   // ===== STATE =====
   let state = {
@@ -160,16 +177,25 @@
     ox: 0, oy: 0, sx: 1, sy: 1, flash: 0, flashCol: "#fff", shake: 0, phase: Math.random() * 6.28
   });
 
-  // ===== STATUS & DAMAGE FORMULA INSPECTOR =====
+  // ===== CLEAN %-SCALING STATUS CODEX INSPECTOR =====
   const codexEl = document.getElementById("codexPopover");
   const openCodex = (key, ctx = {}) => {
     const entry = CODEX[key];
     if (!entry) return;
     SFX.ui();
     const bram = state.heroes[0];
+    const lyra = state.heroes[1];
+    const effArmor = ctx.effArmor ?? (ctx.unit ? getEnemyDef(ctx.unit).armor : 0);
+    const effMr = ctx.effMr ?? (ctx.unit ? getEnemyDef(ctx.unit).mr : 0);
+    const physTakenPct = Math.round((100 / (100 + effArmor)) * 100);
+    const magTakenPct = Math.round((100 / (100 + effMr)) * 100);
     const fullCtx = {
       ...ctx,
-      bramAtk: bram ? getHeroStats(bram).atk : 27,
+      effArmor, effMr,
+      physTakenPct, physBlockedPct: 100 - physTakenPct,
+      magTakenPct, magBlockedPct: 100 - magTakenPct,
+      bramAtk: bram ? getHeroStats(bram).atk : 28,
+      lyraMag: lyra ? getHeroStats(lyra).mag : 32,
       grit: bram ? bram.grit : 0
     };
     const titleSub = ctx.unit ? ` on ${ctx.unit.name}` : "";
@@ -186,10 +212,10 @@
       </div>
       <div class="cx-desc">${formatRichText(entry.desc)}</div>
       <div class="cx-box">
-        <div class="cx-box-lbl">Damage &amp; Mitigation Formula</div>
-        <div class="cx-formula">${entry.formula}</div>
+        <div class="cx-box-lbl">How It Scales</div>
+        <div class="cx-live" style="color:var(--c-true);font-weight:700">${formatRichText(entry.scaling)}</div>
       </div>
-      ${liveStr ? `<div class="cx-box"><div class="cx-box-lbl">Live Calculation</div><div class="cx-live">${formatRichText(liveStr)}</div></div>` : ""}
+      ${liveStr ? `<div class="cx-box"><div class="cx-box-lbl">Live Breakdown</div><div class="cx-live">${formatRichText(liveStr)}</div></div>` : ""}
       <div class="cx-quick">
         ${quickKeys.map(k => `<button class="cx-tab" data-kw="${k}" style="color:${CODEX[k].color};${k === key ? `border-color:${CODEX[k].color};background:#2b3340` : ""}">${k}</button>`).join("")}
       </div>
@@ -402,7 +428,7 @@
       if (h.sanctuaryTurns > 0) {
         const c = document.createElement("button");
         c.className = "stat-chip"; c.style.color = "var(--sage)";
-        c.textContent = `+10 ARM/MR`;
+        c.textContent = `+25% ARM/MR`;
         c.onclick = (ev) => { ev.stopPropagation(); openCodex("ARMOR", { unit: h, effArmor: st.armor, effMr: st.mr }); };
         chips.appendChild(c);
       }
@@ -424,7 +450,8 @@
       intentEl.style.color = ic;
       intentEl.style.left = `${p.x}px`;
       intentEl.style.top = `${p.y - dh - 8}px`;
-      intentEl.textContent = e.broken ? "POISE BROKEN · STUNNED" : e.intent.label;
+      intentEl.textContent = e.broken ? "POISE BROKEN · STUNNED" : formatEnemyIntent(e, e.intent);
+      intentEl.title = e.broken ? "Stunned this turn" : `${e.intent.label} (${e.atk} ATK)`;
       intentEl.onclick = (ev) => {
         ev.stopPropagation();
         if (e.broken) openCodex("POISE", { unit: e });
@@ -463,7 +490,7 @@
       armBtn.className = "stat-chip";
       armBtn.style.color = e.statuses.SUNDER ? "var(--c-sunder)" : "#d4b594";
       armBtn.textContent = `ARM ${def.armor}`;
-      armBtn.title = "Click for ARMOR mitigation math";
+      armBtn.title = "Click to see ARMOR scaling";
       armBtn.onclick = (ev) => { ev.stopPropagation(); openCodex("ARMOR", { unit: e, effArmor: def.armor, effMr: def.mr }); };
       chips.appendChild(armBtn);
 
@@ -471,7 +498,7 @@
       mrBtn.className = "stat-chip";
       mrBtn.style.color = e.statuses.HEX ? "var(--c-hex)" : "var(--c-magic)";
       mrBtn.textContent = `MR ${def.mr}`;
-      mrBtn.title = "Click for MR mitigation math";
+      mrBtn.title = "Click to see MR scaling";
       mrBtn.onclick = (ev) => { ev.stopPropagation(); openCodex("MR", { unit: e, effArmor: def.armor, effMr: def.mr }); };
       chips.appendChild(mrBtn);
 
@@ -484,7 +511,7 @@
         sb.style.color = entry ? entry.color : "var(--ink)";
         sb.style.borderColor = entry ? entry.color : "var(--line)";
         sb.textContent = v > 1 && (k === "BLEED" || k === "BURN") ? `${k} ×${v}` : k;
-        sb.title = `Click to inspect ${k} formula`;
+        sb.title = `Click to inspect ${k} scaling`;
         sb.onclick = (ev) => {
           ev.stopPropagation();
           openCodex(k, { unit: e, stacks: v, effArmor: def.armor, effMr: def.mr });
@@ -654,7 +681,7 @@
         <span class="tt-tag" style="color:${tagCol}">${tag}</span>
       </div>
       <div class="tt-body">${formatRichText(rawDesc)}</div>
-      <div class="tt-hint">Click any colored status word above (or on any fighter) to see its exact damage formula.</div>
+      <div class="tt-hint">Click any colored status word above (or on any fighter) to see how it scales.</div>
     `;
     tipEl.classList.add("open");
   };
@@ -740,9 +767,11 @@
     state.enemies = nd.enemies.map(id => {
       const t = DATA.ENEMIES[id];
       const sc = 1 + (state.floor - 1) * 0.08;
+      const atkSc = 1 + (state.floor - 1) * 0.06;
       const maxHp = Math.round(t.maxHp * (t.isBoss ? 1 : sc));
+      const atk = Math.round((t.atk || 24) * (t.isBoss ? 1 : atkSc));
       return {
-        ...t, hp: maxHp, maxHp, maxPoise: t.poise, ward: 0, broken: false,
+        ...t, hp: maxHp, maxHp, atk, maxPoise: t.poise, ward: 0, broken: false,
         statuses: {}, intentIdx: 0, intent: t.intents[0],
         ox: 0, oy: 0, sx: 1, sy: 1, flash: 0, flashCol: "#fff", shake: 0, phase: Math.random() * 6.28
       };
@@ -753,15 +782,15 @@
       if (h.hp <= 0) h.hp = Math.round(st.maxHp * 0.35);
       h.hp = Math.min(h.hp, st.maxHp);
       h.acted = false; h.grit = 0; h.sanctuaryTurns = 0; h.kilnHeartStacks = 0; h.statuses = {}; h.ward = 0;
-      if (Object.values(h.gear).some(g => g && (g.id === "c_plate" || g.id === "c_cloak"))) h.ward += 12;
-      if (st.specials.has("startWard24")) h.ward += 24;
-      if (st.specials.has("thorns12")) h.ward += 40;
-      if (st.specials.has("kilnHeart")) h.ward += 60;
+      if (Object.values(h.gear).some(g => g && (g.id === "c_plate" || g.id === "c_cloak"))) h.ward += Math.round(st.maxHp * 0.12);
+      if (st.specials.has("startWard20p")) h.ward += Math.round(st.maxHp * 0.20);
+      if (st.specials.has("thorns35")) h.ward += Math.round(st.maxHp * 0.25);
+      if (st.specials.has("kilnHeart")) h.ward += Math.round(st.maxHp * 0.35);
       if (st.specials.has("startAether1")) extraAether += 1;
     });
     state.aether = Math.min(state.maxAether, 5 + extraAether);
     state.chain = 1.0; state.selectedHero = 0; state.targetEnemy = 0; state.busy = false; state.eclipseUsed = false;
-    setToast(`${nd.name} — Click any status, ARM, or MR badge on a fighter to inspect its exact math.`);
+    setToast(`${nd.name} — Click any status, ARM, or MR badge on a fighter to see how it scales.`);
     updateTopHud(); syncDock(); syncUnitPlates();
   };
 
@@ -769,14 +798,19 @@
     if (!e || sk.mult <= 0) return 0;
     const st = getHeroStats(h), def = getEnemyDef(e);
     let raw = (sk.scale === "atk" ? st.atk : st.mag) * sk.mult * state.chain;
-    if (h.id === "bram" && sk.dmgType === "PHYS") raw *= (1 + (h.grit || 0) * 0.12);
+    if (sk.kind === "BASIC" && sk.dmgType === "PHYS" && Object.values(h.gear).some(g => g && g.id === "c_maul")) raw *= 1.15;
+    if (sk.dmgType === "MAGIC" && Object.values(h.gear).some(g => g && g.id === "c_rod")) raw *= 1.15;
     if (e.statuses.MARK || e.broken) raw *= 1.35;
+    const effArm = st.specials.has("armPen25") ? Math.round(def.armor * 0.75) : def.armor;
+    const effMr = st.specials.has("mrPen25") ? Math.round(def.mr * 0.75) : def.mr;
     let dmg = raw;
-    if (sk.dmgType === "PHYS") dmg = mitigate(raw, Math.max(0, def.armor - (st.specials.has("armPen15") ? 15 : 0)));
-    else if (sk.dmgType === "MAGIC") dmg = mitigate(raw, Math.max(0, def.mr - (st.specials.has("mrPen15") ? 15 : 0)));
-    else {
-      if (sk.armorTrueRatio) dmg += st.armor * sk.armorTrueRatio;
-      if (sk.perStatusTrue) dmg += Object.values(e.statuses).reduce((a, b) => a + b, 0) * sk.perStatusTrue;
+    if (sk.dmgType === "PHYS") dmg = mitigate(raw, effArm);
+    else if (sk.dmgType === "MAGIC") dmg = mitigate(raw, effMr);
+    else if (sk.armorTrueRatio) {
+      dmg = mitigate(raw, effArm) + st.armor * sk.armorTrueRatio * state.chain * (e.broken ? 1.35 : 1);
+    } else if (sk.perStatusMagRatio) {
+      const stacks = Math.max(1, Object.values(e.statuses).reduce((a, b) => a + b, 0));
+      dmg = mitigate(raw, effMr) + stacks * st.mag * sk.perStatusMagRatio * state.chain * (e.broken ? 1.35 : 1);
     }
     return Math.max(1, Math.round(dmg));
   };
@@ -817,6 +851,7 @@
     sr.innerHTML = "";
     const h = state.heroes[state.selectedHero], tgt = state.enemies[state.targetEnemy];
     if (h) {
+      const hst = getHeroStats(h);
       const pb = document.createElement("button");
       pb.className = "passive-btn";
       pb.innerHTML = `${ICONS[h.passive.icon]}${h.id === "bram" && h.grit > 0 ? `<span class="p-stack">${h.grit}/4</span>` : ""}`;
@@ -841,7 +876,12 @@
         else if (h.id === "lyra" && tgt && tgt.statuses.HEX && sk.mult > 0) syn = "ECHO";
 
         const est = estSkillDmg(h, sk, tgt);
-        const valStr = sk.dmgType === "SUP" ? `🛡 +${sk.squadWard}` : `${typeSym[sk.dmgType]} ${est}`;
+        const amp = hst.specials.has("healAmp25") ? 1.25 : 1;
+        const valStr = sk.dmgType === "SUP"
+          ? `🛡 +${Math.round(hst.mag * (sk.squadWardMagRatio || 1) * amp)}`
+          : (sk.hits || 1) > 1
+            ? `${typeSym[sk.dmgType]} ${est}×${sk.hits}`
+            : `${typeSym[sk.dmgType]} ${est}`;
         b.innerHTML = `
           ${syn ? `<span class="t-syn">${syn}</span>` : ""}
           <span class="t-key">${idx + 1}</span>
@@ -871,11 +911,13 @@
     const st = getHeroStats(atkHero), def = getEnemyDef(e);
     const pos = enemyPos(eIdx, state.enemies.length);
     let dmg = raw;
-    if (e.statuses.MARK || e.broken) dmg *= 1.35;
-    let isCrit = opts.forceCrit || Math.random() < st.crit;
-    if (isCrit && dmgType !== "DOT") dmg *= 1.45;
-    if (dmgType === "PHYS") dmg = mitigate(dmg, Math.max(0, def.armor - (st.specials.has("armPen15") ? 15 : 0)));
-    else if (dmgType === "MAGIC") dmg = mitigate(dmg, Math.max(0, def.mr - (st.specials.has("mrPen15") ? 15 : 0)));
+    if (!opts.noCrit && (e.statuses.MARK || e.broken)) dmg *= 1.35;
+    let isCrit = !opts.noCrit && (opts.forceCrit || Math.random() < st.crit);
+    if (isCrit && dmgType !== "DOT") dmg *= 1.5;
+    const effArm = st.specials.has("armPen25") ? Math.round(def.armor * 0.75) : def.armor;
+    const effMr = st.specials.has("mrPen25") ? Math.round(def.mr * 0.75) : def.mr;
+    if (dmgType === "PHYS") dmg = mitigate(dmg, effArm);
+    else if (dmgType === "MAGIC") dmg = mitigate(dmg, effMr);
     dmg = Math.max(2, Math.round(dmg));
 
     let hpDmg = dmg;
@@ -900,7 +942,7 @@
     const sub = opts.sub || (dmgType === "TRUE" ? "◆ TRUE DMG" : isCrit ? `${dmgType} CRIT` : dmgType);
     addFloat(pos.x, pos.y - 68, `-${dmg}`, col, (opts.big || isCrit || dmgType === "TRUE") ? 30 : 23, sub);
 
-    if (dmgType !== "TRUE" && e.hp > 0) {
+    if (dmgType !== "TRUE" && !opts.noCrit && e.hp > 0) {
       let bTrue = 0;
       if (isCrit && st.specials.has("critTrue25")) bTrue += Math.round(dmg * 0.25);
       if (st.specials.has("trueConvert30")) bTrue += Math.round(dmg * 0.30);
@@ -937,7 +979,10 @@
       addParts(pos.x, pos.y - 45, "#8db4d1", 22, "shard", 360);
       addFloat(pos.x, pos.y - 104, "POISE BREAK", "#8db4d1", 22, "STUNNED");
       if (atkHero.id === "bram") atkHero.grit = Math.min(4, (atkHero.grit || 0) + 1);
-      if (getHeroStats(atkHero).specials.has("poiseTrue26") && e.hp > 0) hitEnemy(atkHero, e, eIdx, 26, "TRUE", { sub: "◆ SIGNET" });
+      const hst = getHeroStats(atkHero);
+      if (hst.specials.has("poiseTrue90") && e.hp > 0) {
+        hitEnemy(atkHero, e, eIdx, Math.max(hst.atk, hst.mag) * 0.9, "TRUE", { sub: "◆ SIGNET", noCrit: true });
+      }
     }
     syncUnitPlates();
   };
@@ -972,8 +1017,8 @@
     if (sk.target === "squad") {
       SFX.buff(); h.sy = 1.16; h.sx = 0.88;
       const amp = st.specials.has("healAmp25") ? 1.25 : 1;
-      const wardAmt = Math.round(sk.squadWard * amp);
-      const healAmt = Math.round((sk.squadHealBase + st.mag * sk.squadHealMag) * amp);
+      const wardAmt = Math.round(st.mag * (sk.squadWardMagRatio || 1) * amp);
+      const healAmt = Math.round(st.mag * (sk.squadHealMagRatio || 0.8) * amp);
       state.heroes.forEach((al, ai) => {
         if (al.hp <= 0) return;
         const ast = getHeroStats(al);
@@ -982,7 +1027,7 @@
         al.sanctuaryTurns = 2; al.statuses = {};
         const ap = heroPos(ai);
         addRing(ap.x, ap.y - 45, "#6da384", 88, 4);
-        addFloat(ap.x, ap.y - 78, `+${Math.round(healAmt * hm)} HP / +${wardAmt} 🛡`, "#78b08a", 15, "+10 ARM/MR");
+        addFloat(ap.x, ap.y - 78, `+${Math.round(healAmt * hm)} HP / +${wardAmt} 🛡`, "#78b08a", 15, "+25% ARM/MR");
       });
       if (h.id === "sola") await triggerSolaPassive(h, hIdx);
       state.chain = +(state.chain + 0.2).toFixed(2); popChain();
@@ -992,7 +1037,12 @@
         ? state.enemies.map((e, i) => ({ e, i })).filter(x => x.e.hp > 0)
         : [{ e: state.enemies[state.targetEnemy], i: state.targetEnemy }].filter(x => x.e && x.e.hp > 0);
       h.ox = sk.dmgType === "PHYS" ? 62 : 24; h.sx = 1.2; h.sy = 0.88;
-      if (sk.selfWard) { h.ward += sk.selfWard; addRing(hPos.x, hPos.y - 45, "#7fa6c7", 78, 4); }
+      if (sk.selfWardArmorRatio) {
+        const sw = Math.round(st.armor * sk.selfWardArmorRatio * (st.specials.has("healAmp25") ? 1.25 : 1));
+        h.ward += sw;
+        addRing(hPos.x, hPos.y - 45, "#7fa6c7", 78, 4);
+        addFloat(hPos.x, hPos.y - 78, `+${sw} 🛡`, "#7fa6c7", 15, "SHIELD");
+      }
 
       let totalDealt = 0;
       for (const { e, i } of targets) {
@@ -1000,13 +1050,14 @@
         if (sk.dmgType === "MAGIC" || sk.dmgType === "TRUE") addBeam(hPos.x + 30, hPos.y - 68, ep.x, ep.y - 52, sk.dmgType === "TRUE" ? "#ebe3ca" : "#6cb6c9");
 
         let raw = (sk.scale === "atk" ? st.atk : st.mag) * sk.mult * state.chain;
-        if (sk.kind === "BASIC" && sk.dmgType === "PHYS" && Object.values(h.gear).some(g => g && g.id === "c_maul")) raw += 5;
-        if (sk.dmgType === "MAGIC" && Object.values(h.gear).some(g => g && g.id === "c_rod")) raw += 5;
+        if (sk.kind === "BASIC" && sk.dmgType === "PHYS" && Object.values(h.gear).some(g => g && g.id === "c_maul")) raw *= 1.15;
+        if (sk.dmgType === "MAGIC" && Object.values(h.gear).some(g => g && g.id === "c_rod")) raw *= 1.15;
 
         let gritTrue = false;
-        if (h.id === "bram") { raw *= (1 + (h.grit || 0) * 0.12); if (h.grit >= 4) { gritTrue = true; h.grit = 0; } }
+        if (h.id === "bram" && h.grit >= 4) { gritTrue = true; h.grit = 0; }
         const wasHexed = !!e.statuses.HEX;
         let reacted = false;
+        const hits = sk.hits || 1;
 
         if (sk.meltsFrost && e.statuses.FROST) {
           reacted = true; delete e.statuses.FROST;
@@ -1014,27 +1065,37 @@
           totalDealt += hitEnemy(h, e, i, raw * 1.75 * (st.specials.has("reactAmp35") ? 1.35 : 1), "MAGIC", { heavy: true, forceCrit: true, big: true, sub: "✦ MELT CRIT", flashCol: "#e09560" });
         } else if (sk.id === "iron_verdict") {
           totalDealt += hitEnemy(h, e, i, raw, "PHYS", { heavy: true, sub: "⚔ VERDICT" });
-          if (e.hp > 0) { await wait(135); totalDealt += hitEnemy(h, e, i, st.armor * sk.armorTrueRatio * state.chain, "TRUE", { heavy: true, big: true, sub: "◆ ARMOR TRUE" }); }
+          if (e.statuses.MARK) delete e.statuses.MARK;
+          if (e.hp > 0) { await wait(135); totalDealt += hitEnemy(h, e, i, st.armor * sk.armorTrueRatio * state.chain, "TRUE", { heavy: true, big: true, sub: "◆ 80% ARMOR" }); }
         } else if (sk.id === "astral_rift") {
           totalDealt += hitEnemy(h, e, i, raw, "MAGIC", { heavy: true, sub: "✦ RIFT" });
+          if (e.statuses.MARK) delete e.statuses.MARK;
           if (e.hp > 0) {
             const stacks = Math.max(1, Object.values(e.statuses).reduce((a, b) => a + b, 0));
             await wait(135);
-            totalDealt += hitEnemy(h, e, i, stacks * sk.perStatusTrue * state.chain, "TRUE", { heavy: true, big: true, sub: `◆ RIFT ×${stacks}` });
+            totalDealt += hitEnemy(h, e, i, stacks * st.mag * sk.perStatusMagRatio * state.chain, "TRUE", { heavy: true, big: true, sub: `◆ RIFT ×${stacks}` });
           }
         } else {
-          totalDealt += hitEnemy(h, e, i, raw, sk.dmgType, { heavy: sk.heavy });
+          for (let hi = 0; hi < hits; hi++) {
+            if (e.hp <= 0) break;
+            if (hi > 0) {
+              h.ox = sk.dmgType === "PHYS" ? 56 : 20;
+              await wait(135);
+            }
+            totalDealt += hitEnemy(h, e, i, raw, sk.dmgType, { heavy: sk.heavy, sub: hits > 1 ? `HIT ${hi + 1}/${hits}` : undefined });
+            if (hi === 0 && e.statuses.MARK) delete e.statuses.MARK;
+          }
         }
 
         if (sk.shattersFrost && e.statuses.FROST && e.hp > 0) {
           reacted = true; delete e.statuses.FROST;
           await wait(125); SFX.shatter();
-          totalDealt += hitEnemy(h, e, i, (32 + st.atk * 0.9) * (st.specials.has("reactAmp35") ? 1.35 : 1) * state.chain, "TRUE", { heavy: true, big: true, sub: "◆ SHATTER" });
+          totalDealt += hitEnemy(h, e, i, st.atk * 1.2 * (st.specials.has("reactAmp35") ? 1.35 : 1) * state.chain, "TRUE", { heavy: true, big: true, sub: "◆ SHATTER" });
         }
-        if (gritTrue && e.hp > 0) { await wait(115); totalDealt += hitEnemy(h, e, i, Math.round(raw * 0.35), "TRUE", { big: true, sub: "◆ IRON GRIT" }); }
+        if (gritTrue && e.hp > 0) { await wait(115); totalDealt += hitEnemy(h, e, i, Math.round(raw * hits * 0.35), "TRUE", { big: true, sub: "◆ IRON GRIT" }); }
         if (h.id === "lyra" && (reacted || wasHexed) && e.hp > 0) {
           await wait(115); state.aether = Math.min(state.maxAether, state.aether + 1);
-          totalDealt += hitEnemy(h, e, i, 14 + st.mag * 0.3, "TRUE", { sub: "ECHO +1 AETHER" });
+          totalDealt += hitEnemy(h, e, i, st.mag * 0.45, "TRUE", { sub: "ECHO +1 AETHER" });
         }
 
         if (e.statuses.MARK) delete e.statuses.MARK;
@@ -1042,13 +1103,16 @@
         if (e.hp > 0) hitPoise(h, e, i, sk.poise);
       }
 
-      if (sk.healLowest) {
+      if (sk.healLowestMagRatio) {
         const aliveH = state.heroes.map((hr, hi) => ({ hr, hi, pct: hr.hp / getHeroStats(hr).maxHp })).filter(x => x.hr.hp > 0);
         if (aliveH.length) {
           aliveH.sort((a, b) => a.pct - b.pct);
           const { hr, hi } = aliveH[0];
-          hr.hp = Math.min(getHeroStats(hr).maxHp, hr.hp + sk.healLowest); hr.sanctuaryTurns = 2;
-          addFloat(heroPos(hi).x, heroPos(hi).y - 72, `+${sk.healLowest} HP`, "#78b08a", 17, "+10 ARM/MR");
+          const amp = st.specials.has("healAmp25") ? 1.25 : 1;
+          const hm = Object.values(hr.gear).some(g => g && g.id === "c_brooch") ? 1.15 : 1;
+          const healVal = Math.max(1, Math.round(st.mag * sk.healLowestMagRatio * amp * hm));
+          hr.hp = Math.min(getHeroStats(hr).maxHp, hr.hp + healVal); hr.sanctuaryTurns = 2;
+          addFloat(heroPos(hi).x, heroPos(hi).y - 72, `+${healVal} HP`, "#78b08a", 17, "+25% ARM/MR");
           if (h.id === "sola") await triggerSolaPassive(h, hIdx);
         }
       }
@@ -1067,10 +1131,12 @@
 
   const enemyTurn = async () => {
     state.busy = true; syncDock();
+    const bramAtk = getHeroStats(state.heroes[0]).atk;
+    const lyraMag = getHeroStats(state.heroes[1]).mag;
     for (let i = 0; i < state.enemies.length; i++) {
       const e = state.enemies[i]; if (e.hp <= 0) continue;
-      if (e.statuses.BLEED) { hitEnemy(state.heroes[0], e, i, e.statuses.BLEED * 11, "PHYS", { sub: "BLEED" }); await wait(210); }
-      if (e.hp > 0 && e.statuses.BURN) { hitEnemy(state.heroes[1], e, i, e.statuses.BURN * 12, "MAGIC", { sub: "BURN" }); await wait(210); }
+      if (e.statuses.BLEED) { hitEnemy(state.heroes[0], e, i, bramAtk * 0.35 * e.statuses.BLEED, "PHYS", { sub: "BLEED", noCrit: true }); await wait(210); }
+      if (e.hp > 0 && e.statuses.BURN) { hitEnemy(state.heroes[1], e, i, lyraMag * 0.35 * e.statuses.BURN, "MAGIC", { sub: "BURN", noCrit: true }); await wait(210); }
       if (e.statuses.SUNDER) { e.statuses.SUNDER--; if (e.statuses.SUNDER <= 0) delete e.statuses.SUNDER; }
       if (e.statuses.HEX) { e.statuses.HEX--; if (e.statuses.HEX <= 0) delete e.statuses.HEX; }
     }
@@ -1085,14 +1151,15 @@
         addFloat(ep.x, ep.y - 68, "RECOVERED", "#8db4d1", 15); syncUnitPlates(); await wait(300);
       } else {
         const it = e.intent;
-        setToast(`${e.name}: ${it.label}`);
+        const itVal = getEnemyIntentVal(e, it);
+        setToast(`${e.name}: ${formatEnemyIntent(e, it)}`);
         e.ox = -42; e.sx = 1.18; e.sy = 0.88;
         if (it.type === "ward") {
           SFX.buff();
           state.enemies.forEach((al, ai) => {
-            if (al.hp <= 0) return; al.ward += it.amt;
+            if (al.hp <= 0) return; al.ward += itVal;
             const ap = enemyPos(ai, state.enemies.length);
-            addRing(ap.x, ap.y - 45, "#7fa6c7", 82, 4); addFloat(ap.x, ap.y - 74, `+${it.amt} 🛡`, "#7fa6c7", 17);
+            addRing(ap.x, ap.y - 45, "#7fa6c7", 82, 4); addFloat(ap.x, ap.y - 74, `+${itVal} 🛡`, "#7fa6c7", 17);
           });
         } else {
           const living = state.heroes.map((h, hi) => ({ h, hi })).filter(x => x.h.hp > 0);
@@ -1106,7 +1173,7 @@
           addShake(9); addHitstop(0.045);
           for (const { h, hi } of targets) {
             const hp0 = heroPos(hi), hst = getHeroStats(h);
-            let dmg = it.dmg;
+            let dmg = itVal;
             if (it.dmgType === "PHYS") dmg = mitigate(dmg, hst.armor);
             else if (it.dmgType === "MAGIC") dmg = mitigate(dmg, hst.mr);
             dmg = Math.max(2, Math.round(dmg));
@@ -1114,7 +1181,7 @@
             h.hp = Math.max(0, h.hp - dmg); h.ox = -18; h.flash = 1; h.flashCol = "#c95c63"; h.shake = 9;
             if (h.id === "bram" && h.hp > 0) h.grit = Math.min(4, (h.grit || 0) + 1);
             if (hst.specials.has("kilnHeart") && h.hp > 0) h.kilnHeartStacks = Math.min(5, (h.kilnHeartStacks || 0) + 1);
-            if (hst.specials.has("thorns12") && e.hp > 0) hitEnemy(h, e, i, 12, "TRUE", { sub: "◆ THORNS" });
+            if (hst.specials.has("thorns35") && e.hp > 0) hitEnemy(h, e, i, hst.armor * 0.35, "TRUE", { sub: "◆ THORNS", noCrit: true });
             const col = it.dmgType === "TRUE" ? "#ebe3ca" : it.dmgType === "MAGIC" ? "#6cb6c9" : "#c95c63";
             addSlash(hp0.x, hp0.y - 48, col, 58, 0.7); addParts(hp0.x, hp0.y - 45, col, 11);
             addFloat(hp0.x, hp0.y - 70, dmg > 0 ? `-${dmg}` : "SHIELDED", dmg > 0 ? col : "#7fa6c7", 23, it.dmgType);
@@ -1128,13 +1195,15 @@
     }
 
     state.aether = Math.min(state.maxAether, 5); state.chain = 1.0; state.eclipseUsed = false;
-    const hasEcl = state.heroes.some(h => h.hp > 0 && getHeroStats(h).specials.has("eclipseAura"));
+    const eclHolder = state.heroes.find(h => h.hp > 0 && getHeroStats(h).specials.has("eclipseAura"));
+    const eclSt = eclHolder ? getHeroStats(eclHolder) : null;
+    const eclWard = eclSt ? Math.round(eclSt.mag * 0.40 * (eclSt.specials.has("healAmp25") ? 1.25 : 1)) : 0;
     state.heroes.forEach((h, hi) => {
       h.acted = false; if (h.sanctuaryTurns > 0) h.sanctuaryTurns--;
-      if (hasEcl && h.hp > 0) { h.ward += 14; addFloat(heroPos(hi).x, heroPos(hi).y - 68, "+14 🛡", "#c9a66b", 15, "VIGIL"); }
+      if (eclWard > 0 && h.hp > 0) { h.ward += eclWard; addFloat(heroPos(hi).x, heroPos(hi).y - 68, `+${eclWard} 🛡`, "#c9a66b", 15, "VIGIL"); }
     });
     selectReadyHero(); state.busy = false;
-    setToast("Your Turn — Click any status, ARM, or MR chip to inspect its formula.");
+    setToast("Your Turn — Click any status, ARM, or MR chip to see how it scales.");
     syncDock(); syncUnitPlates();
   };
 

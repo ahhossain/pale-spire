@@ -1,4 +1,4 @@
-// PALE SPIRE — Lore, Status & Damage Formula Codex, 3 Heroes, Enemies, 19 Relics, 6-Floor Spire
+// PALE SPIRE — Clean %-Stat Scaling System, Human-Readable Status Codex, 3 Heroes, Enemies, 19 Relics, 6-Floor Spire
 window.PALE_DATA = {
   lore: {
     world: "THE PALE SPIRE",
@@ -6,143 +6,150 @@ window.PALE_DATA = {
     guild: "The Salt-Ledger Guild",
     quotes: [
       "\"Saltglass crystallizes along the ribs of every Spire beast. Bring me shards; I'll weigh out relics.\"",
-      "\"Coin is dead weight on the plateau. The Salt-Ledger trades only in what you shatter.\"",
+      "\"Every skill, BLEED, and BURN scales directly off your hero's stats—gear makes your whole kit stronger.\"",
       "\"Outfit all three travelers early with Common wares, or hold your shards for a Mythic piece.\"",
-      "\"Click any colored status word on a relic or fighter to check the exact damage math.\""
+      "\"Click any colored status word on a relic or fighter to see how it scales.\""
     ]
   },
 
-  // COMPLETE STATUS & DAMAGE FORMULA CODEX (Powers rich colored text + click-to-inspect math!)
+  // CLEAN, HUMAN-READABLE STATUS & SCALING CODEX (No complex algebra walls!)
   CODEX: {
     PHYSICAL: {
       name: "PHYSICAL DMG", color: "var(--c-phys)", category: "Damage Type",
-      desc: "Standard weapon & kinetic strikes. Mitigated by the target's ARMOR. Apply SUNDER to lower enemy ARMOR.",
-      formula: "Damage = Raw × (100 / (100 + Effective Armor)) × Chain × Crit(1.45×)",
-      liveCalc: (ctx) => ctx?.unit ? `Target has ${ctx.effArmor} eff. ARMOR → takes ${Math.round(10000 / (100 + ctx.effArmor)) / 100}% of incoming PHYSICAL DMG.` : "At 50 Armor, PHYSICAL damage is reduced by 33%. At 100 Armor, reduced by 50%."
+      desc: "Weapon & kinetic strikes that scale off ATK. Reduced by the target's ARMOR. Inflict SUNDER to shred enemy ARMOR.",
+      scaling: "Scales with ATK · Reduced by enemy ARMOR · Crits deal 150%",
+      liveCalc: (ctx) => ctx?.unit
+        ? `${ctx.unit.name} has ${ctx.effArmor} ARMOR → takes ${ctx.physTakenPct}% of incoming PHYSICAL DMG.`
+        : "Boost Bram's ATK with Weapons to scale all his PHYSICAL hits, BLEED, and SHATTER."
     },
     MAGIC: {
       name: "MAGIC DMG", color: "var(--c-magic)", category: "Damage Type",
-      desc: "Arcane, elemental, and lantern attacks. Mitigated by the target's MR (Magic Resistance). Apply HEX to lower enemy MR.",
-      formula: "Damage = Raw × (100 / (100 + Effective MR)) × Chain × Crit(1.45×)",
-      liveCalc: (ctx) => ctx?.unit ? `Target has ${ctx.effMr} eff. MR → takes ${Math.round(10000 / (100 + ctx.effMr)) / 100}% of incoming MAGIC DMG.` : "At 50 MR, MAGIC damage is reduced by 33%. At 100 MR, reduced by 50%."
+      desc: "Arcane & lantern spells that scale off MAG. Reduced by the target's MR. Inflict HEX to shred enemy MR.",
+      scaling: "Scales with MAG · Reduced by enemy MR · Crits deal 150%",
+      liveCalc: (ctx) => ctx?.unit
+        ? `${ctx.unit.name} has ${ctx.effMr} MR → takes ${ctx.magTakenPct}% of incoming MAGIC DMG.`
+        : "Boost Lyra & Sola's MAG to scale all their MAGIC spells, BURN, heals, and SHIELD."
     },
     "TRUE DMG": {
       name: "TRUE DMG", color: "var(--c-true)", category: "Damage Type",
-      desc: "Pure unmitigated damage that completely bypasses ARMOR, MR, and SHIELD barriers.",
-      formula: "Damage = Raw × Chain × Crit(1.45×)  [Ignores ARMOR & MR]",
-      liveCalc: () => "Always deals 100% of its rolled value directly to HP, even against armored Wardens or high-MR Cantors."
+      desc: "Pure unmitigated damage that completely ignores ARMOR, MR, and SHIELD barriers.",
+      scaling: "Deals 100% of its rolled % value directly to HP",
+      liveCalc: () => "Best answer to armored Monolith Wardens or high-MR Hollow Cantors."
     },
     ARMOR: {
       name: "ARMOR", color: "var(--c-sunder)", category: "Defense Stat",
-      desc: "Reduces incoming PHYSICAL DMG smoothly without ever hitting 100% immunity. Can be reduced 35% by SUNDER.",
-      formula: "PHYSICAL Multiplier = 100 / (100 + Effective Armor)",
+      desc: "Reduces incoming PHYSICAL DMG. Also powers Bram's Iron Verdict TRUE DMG and SHIELD! Reduced 35% by SUNDER.",
+      scaling: "50 ARMOR = 33% less PHYSICAL DMG · 100 ARMOR = 50% less",
       liveCalc: (ctx) => {
-        if (!ctx?.unit) return "Example: 34 ARMOR → 74.6% PHYSICAL taken (25.4% mitigated).";
-        const pct = Math.round((100 / (100 + ctx.effArmor)) * 1000) / 10;
-        const mit = Math.round((100 - pct) * 10) / 10;
-        return `${ctx.unit.name}: ${ctx.effArmor} Effective ARMOR → takes ${pct}% PHYSICAL DMG (${mit}% mitigated).`;
+        if (!ctx?.unit) return "Smooth diminishing returns—ARMOR always helps, never hits 100% immunity.";
+        return `${ctx.unit.name} (${ctx.effArmor} ARMOR): blocks ${ctx.physBlockedPct}% of PHYSICAL DMG (takes ${ctx.physTakenPct}%).`;
       }
     },
     MR: {
       name: "MAGIC RESIST (MR)", color: "var(--c-magic)", category: "Defense Stat",
-      desc: "Reduces incoming MAGIC DMG smoothly. Can be reduced 35% by HEX.",
-      formula: "MAGIC Multiplier = 100 / (100 + Effective MR)",
+      desc: "Reduces incoming MAGIC DMG (including BURN ticks). Reduced 35% by HEX.",
+      scaling: "50 MR = 33% less MAGIC DMG · 100 MR = 50% less",
       liveCalc: (ctx) => {
-        if (!ctx?.unit) return "Example: 52 MR → 65.8% MAGIC taken (34.2% mitigated).";
-        const pct = Math.round((100 / (100 + ctx.effMr)) * 1000) / 10;
-        const mit = Math.round((100 - pct) * 10) / 10;
-        return `${ctx.unit.name}: ${ctx.effMr} Effective MR → takes ${pct}% MAGIC DMG (${mit}% mitigated).`;
+        if (!ctx?.unit) return "High-MR casters resist MAGIC—use HEX, PHYSICAL strikes, or TRUE DMG.";
+        return `${ctx.unit.name} (${ctx.effMr} MR): blocks ${ctx.magBlockedPct}% of MAGIC DMG (takes ${ctx.magTakenPct}%).`;
       }
     },
     BLEED: {
       name: "BLEED", color: "var(--c-bleed)", category: "Status · Physical DoT",
-      desc: "Deals PHYSICAL DMG at the start of the afflicted enemy's turn. Stacks up to 5 times.",
-      formula: "Tick = (Stacks × 11) × (100 / (100 + Effective Armor))",
+      desc: "Deals 35% of Bram's ATK as PHYSICAL DMG per stack at the start of the enemy's turn (up to 5 stacks).",
+      scaling: "35% ATK per stack each turn (up to 175% ATK at 5 stacks)",
       liveCalc: (ctx) => {
         const stacks = ctx?.stacks || 1;
-        const raw = stacks * 11;
-        if (!ctx?.unit) return `1 stack = 11 raw PHYSICAL DMG per turn (up to 55 raw at 5 stacks).`;
-        const dmg = Math.max(2, Math.round(raw * 100 / (100 + ctx.effArmor)));
-        return `${ctx.unit.name} (${stacks} stack${stacks > 1 ? "s" : ""}): ${stacks} × 11 = ${raw} raw → vs ${ctx.effArmor} ARMOR = ${dmg} PHYSICAL DMG next turn.`;
+        const atk = ctx?.bramAtk || 27;
+        const pct = stacks * 35;
+        const raw = Math.round(atk * (pct / 100));
+        if (!ctx?.unit) return `1 stack = 35% of Bram's ${atk} ATK (${raw} raw PHYSICAL DMG per turn).`;
+        const finalDmg = Math.max(2, Math.round(raw * 100 / (100 + ctx.effArmor)));
+        return `${ctx.unit.name} (${stacks} stack${stacks > 1 ? "s" : ""}): ${pct}% of ${atk} ATK = ${raw} raw → ${finalDmg} PHYSICAL DMG after ${ctx.effArmor} ARMOR.`;
       }
     },
     BURN: {
       name: "BURN", color: "var(--c-burn)", category: "Status · Magic DoT",
-      desc: "Deals MAGIC DMG at the start of the afflicted enemy's turn. Stacks up to 5 times.",
-      formula: "Tick = (Stacks × 12) × (100 / (100 + Effective MR))",
+      desc: "Deals 35% of Lyra's MAG as MAGIC DMG per stack at the start of the enemy's turn (up to 5 stacks).",
+      scaling: "35% MAG per stack each turn (up to 175% MAG at 5 stacks)",
       liveCalc: (ctx) => {
         const stacks = ctx?.stacks || 1;
-        const raw = stacks * 12;
-        if (!ctx?.unit) return `1 stack = 12 raw MAGIC DMG per turn (up to 60 raw at 5 stacks).`;
-        const dmg = Math.max(2, Math.round(raw * 100 / (100 + ctx.effMr)));
-        return `${ctx.unit.name} (${stacks} stack${stacks > 1 ? "s" : ""}): ${stacks} × 12 = ${raw} raw → vs ${ctx.effMr} MR = ${dmg} MAGIC DMG next turn.`;
+        const mag = ctx?.lyraMag || 31;
+        const pct = stacks * 35;
+        const raw = Math.round(mag * (pct / 100));
+        if (!ctx?.unit) return `1 stack = 35% of Lyra's ${mag} MAG (${raw} raw MAGIC DMG per turn).`;
+        const finalDmg = Math.max(2, Math.round(raw * 100 / (100 + ctx.effMr)));
+        return `${ctx.unit.name} (${stacks} stack${stacks > 1 ? "s" : ""}): ${pct}% of ${mag} MAG = ${raw} raw → ${finalDmg} MAGIC DMG after ${ctx.effMr} MR.`;
       }
     },
     FROST: {
-      name: "FROST", color: "var(--c-frost)", category: "Status · Reaction Primer",
-      desc: "Encases the foe in brittle frost. Hit with Bram's heavy attack to trigger SHATTER (TRUE DMG), or Lyra's Ember Wave for MELT (1.75× MAGIC Crit).",
-      formula: "Consumed on SHATTER or MELT for burst bonus damage.",
-      liveCalc: (ctx) => ctx?.unit ? `${ctx.unit.name} is primed! Hit with Quake Maul for SHATTER TRUE DMG, or Ember Wave for 1.75× MELT!` : "Primes massive combo bursts when paired with Heavy PHYSICAL or Fire MAGIC."
+      name: "FROST", color: "var(--c-frost)", category: "Status · Combo Primer",
+      desc: "Chills the enemy for a combo detonation. Hit with Bram's Quake Maul for SHATTER (TRUE DMG), or Lyra's Ember Wave for MELT (175% Crit).",
+      scaling: "Consumed on SHATTER (+120% ATK TRUE DMG) or MELT (175% Crit)",
+      liveCalc: (ctx) => ctx?.unit
+        ? `${ctx.unit.name} is primed! Hit with Quake Maul for SHATTER, or Ember Wave for MELT.`
+        : "Apply with Lyra's Rime Lance, then detonate with your next hero in the turn."
     },
     SHATTER: {
-      name: "SHATTER", color: "var(--c-shatter)", category: "Elemental Reaction",
-      desc: "Triggered when a heavy PHYSICAL slam hits a FROST target. Consumes FROST and detonates pure TRUE DMG.",
-      formula: "Bonus TRUE DMG = (32 + 0.90 × Attacker ATK) × Squad Chain",
-      liveCalc: (ctx) => ctx?.bramAtk ? `With Bram's current ${ctx.bramAtk} ATK: 32 + ${Math.round(ctx.bramAtk * 0.9)} = ${Math.round(32 + ctx.bramAtk * 0.9)} base TRUE DMG (× Squad Chain!).` : "Ignores all ARMOR and MR for a massive burst."
+      name: "SHATTER", color: "var(--c-shatter)", category: "Combo Detonation",
+      desc: "Triggered when Bram's Quake Maul hits a FROST target. Consumes FROST to blast bonus TRUE DMG.",
+      scaling: "+120% of Bram's ATK as bonus TRUE DMG (scales with Squad Chain)",
+      liveCalc: (ctx) => {
+        const atk = ctx?.bramAtk || 27;
+        return `120% of Bram's ${atk} ATK = ${Math.round(atk * 1.2)} base TRUE DMG (ignores ARMOR & MR).`;
+      }
     },
     MELT: {
-      name: "MELT", color: "var(--c-melt)", category: "Elemental Reaction",
-      desc: "Triggered when Lyra's Ember Wave strikes a FROST target. Consumes FROST for a guaranteed Critical Hit at 1.75× power.",
-      formula: "Damage = Skill Raw × 1.75 × Crit(1.45×) × MR Mitigation",
-      liveCalc: () => "Effective 2.54× MAGIC burst multiplier (and triggers Lyra's Runic Echo for +1 Aether + TRUE DMG!)."
+      name: "MELT", color: "var(--c-melt)", category: "Combo Detonation",
+      desc: "Triggered when Lyra's Ember Wave hits a FROST target. Consumes FROST for 175% damage and a guaranteed Crit (150%)!",
+      scaling: "Ember Wave deals 175% × 150% Crit (262% total) MAGIC DMG",
+      liveCalc: () => "Also triggers Lyra's Runic Echo passive for +1 Aether and a 45% MAG TRUE DMG spark!"
     },
     SUNDER: {
       name: "SUNDER", color: "var(--c-sunder)", category: "Debuff · Armor Shred",
-      desc: "Cracks enemy plating, reducing their ARMOR by 35% for 2 turns so PHYSICAL hits & BLEED deal much more damage.",
-      formula: "Effective Armor = Base Armor × 0.65",
+      desc: "Cracks plating, lowering enemy ARMOR by 35% for 2 turns so PHYSICAL attacks and BLEED hit harder.",
+      scaling: "Enemy ARMOR reduced by 35% (2 turns)",
       liveCalc: (ctx) => {
-        if (!ctx?.unit) return "Example: 58 Base ARMOR drops to 38 Effective ARMOR.";
-        const base = ctx.unit.armor;
-        const red = Math.round(base * 0.65);
-        return `${ctx.unit.name}: ${base} Base ARMOR → ${red} Effective ARMOR (-${base - red} ARMOR).`;
+        if (!ctx?.unit) return "Example: 60 ARMOR drops to 39 ARMOR.";
+        const base = ctx.unit.armor, red = Math.round(base * 0.65);
+        return `${ctx.unit.name}: ${base} ARMOR → ${red} ARMOR (-${base - red}).`;
       }
     },
     HEX: {
       name: "HEX", color: "var(--c-hex)", category: "Debuff · MR Shred",
-      desc: "Weakens arcane wards, reducing enemy MR by 35% for 2 turns. Also triggers Lyra's Runic Echo passive on hit!",
-      formula: "Effective MR = Base MR × 0.65",
+      desc: "Weakens arcane wards, lowering enemy MR by 35% for 2 turns. Also triggers Lyra's Runic Echo passive when hit!",
+      scaling: "Enemy MR reduced by 35% (2 turns)",
       liveCalc: (ctx) => {
-        if (!ctx?.unit) return "Example: 52 Base MR drops to 34 Effective MR.";
-        const base = ctx.unit.mr;
-        const red = Math.round(base * 0.65);
-        return `${ctx.unit.name}: ${base} Base MR → ${red} Effective MR (-${base - red} MR).`;
+        if (!ctx?.unit) return "Example: 52 MR drops to 34 MR.";
+        const base = ctx.unit.mr, red = Math.round(base * 0.65);
+        return `${ctx.unit.name}: ${base} MR → ${red} MR (-${base - red}).`;
       }
     },
     MARK: {
-      name: "MARK", color: "var(--c-mark)", category: "Debuff · Vulnerability",
-      desc: "Exposes a weak point. The very next attack against a MARK target deals +35% bonus damage, then consumes MARK.",
-      formula: "Next Hit Damage = Base × 1.35",
-      liveCalc: () => "Best paired with a high-damage finisher like Quake Maul, Iron Verdict, or Astral Rift."
+      name: "MARK", color: "var(--c-mark)", category: "Debuff · Target Focus",
+      desc: "Exposes a weak point. The very next attack against a MARK target deals +35% more damage, then consumes MARK.",
+      scaling: "Next hit deals 135% damage",
+      liveCalc: () => "Use Sola's Hollow Hex to MARK a boss right before Bram or Lyra's big skill."
     },
     POISE: {
       name: "POISE", color: "var(--c-poise)", category: "Guard Gauge",
-      desc: "Diamond pips beneath enemies. Depleting all POISE triggers POISE BREAK: cancels the enemy's telegraphed attack and makes them take +35% damage until recovery.",
-      formula: "When POISE reaches 0 → Stunned 1 turn + Incoming DMG × 1.35",
-      liveCalc: (ctx) => ctx?.unit ? `${ctx.unit.name} has ${ctx.unit.poise}/${ctx.unit.maxPoise} POISE left.` : "Heavy skills remove 2–3 POISE at once."
+      desc: "Diamond pips beneath enemies. Breaking all POISE cancels their telegraphed attack and makes them take +35% damage until recovery.",
+      scaling: "0 POISE → Stunned 1 turn & takes 135% damage",
+      liveCalc: (ctx) => ctx?.unit ? `${ctx.unit.name} has ${ctx.unit.poise}/${ctx.unit.maxPoise} POISE remaining.` : "Multi-hit and heavy skills remove 2–3 POISE."
     },
     SHIELD: {
       name: "SHIELD", color: "var(--c-shield)", category: "Protective Barrier",
-      desc: "Absorbs incoming PHYSICAL and MAGIC damage before HP is reduced. Bypassed by TRUE DMG.",
-      formula: "HP Loss = max(0, Mitigated Damage − SHIELD)",
-      liveCalc: () => "Mitigation from ARMOR and MR applies BEFORE SHIELD absorbs the remaining damage!"
+      desc: "Absorbs incoming PHYSICAL and MAGIC damage before HP drops. Bypassed by TRUE DMG.",
+      scaling: "Blocks damage after ARMOR / MR mitigation",
+      liveCalc: () => "Scales cleanly with Sola's MAG (100% MAG party SHIELD) and Bram's ARMOR (75% ARMOR)."
     },
     GRIT: {
       name: "GRIT", color: "var(--c-phys)", category: "Bram's Passive Stack",
-      desc: "Bram gains +1 GRIT whenever he takes a hit or breaks enemy POISE (max 4). Each stack grants +12% PHYSICAL DMG and +5 ARMOR. At 4 GRIT, his next attack adds +35% TRUE DMG!",
-      formula: "Phys Mult = 1 + (0.12 × GRIT)  |  Armor Bonus = +5 × GRIT",
+      desc: "Bram gains +1 GRIT whenever he takes a hit or breaks POISE (max 4). Each stack adds +10% ATK & +15% ARMOR. At 4 GRIT, his next strike deals +35% bonus TRUE DMG!",
+      scaling: "+10% ATK & +15% ARMOR per stack · Max 4 stacks",
       liveCalc: (ctx) => {
         const g = ctx?.grit || 0;
-        return `Current GRIT: ${g}/4 → +${g * 12}% PHYSICAL DMG & +${g * 5} ARMOR${g >= 4 ? " (NEXT HIT ADDS +35% TRUE DMG!)" : ""}.`;
+        return `Current GRIT: ${g}/4 (+${g * 10}% ATK, +${g * 15}% ARMOR${g >= 4 ? " — NEXT HIT ADDS +35% TRUE DMG!" : ""}).`;
       }
     }
   },
@@ -151,70 +158,70 @@ window.PALE_DATA = {
     {
       id: "bram", name: "Bram", title: "Stone-Breaker", role: "BRUISER",
       color: "#c26c4a", sprite: "bram", portrait: "p_bram",
-      base: { maxHp: 150, atk: 27, mag: 10, armor: 34, mr: 14, crit: 0.16 },
+      base: { maxHp: 150, atk: 28, mag: 10, armor: 34, mr: 14, crit: 0.16 },
       passive: {
         name: "Iron Grit", icon: "maul",
-        desc: "Taking hits or breaking POISE builds GRIT (max 4: +12% PHYSICAL DMG & +5 ARMOR each). At 4 GRIT, next strike adds +35% TRUE DMG."
+        desc: "Taking hits or breaking POISE builds GRIT (max 4: +10% ATK & +15% ARMOR each). At 4 GRIT, next strike deals +35% bonus TRUE DMG."
       },
       skills: [
-        { id: "maul_bash", name: "Crag Blow", icon: "maul", kind: "BASIC", cost: 0, gainAether: 1,
-          dmgType: "PHYS", scale: "atk", mult: 1.0, poise: 1, target: "single", apply: ["BLEED"],
-          desc: "Basic (+1 Aether). Deals PHYSICAL DMG and inflicts BLEED." },
+        { id: "twin_cleave", name: "Twin Cleave", icon: "maul", kind: "BASIC", cost: 0, gainAether: 1,
+          dmgType: "PHYS", scale: "atk", mult: 0.6, hits: 2, poise: 1, target: "single", apply: ["BLEED"],
+          desc: "Basic (+1 Aether). Strikes twice for 60% ATK PHYSICAL DMG each hit (120% total) and applies BLEED." },
         { id: "sunder_slam", name: "Sunder Slam", icon: "sunder", kind: "SKILL", cost: 1,
-          dmgType: "PHYS", scale: "atk", mult: 1.18, poise: 2, target: "single", apply: ["SUNDER"],
-          desc: "Deals PHYSICAL DMG, inflicts SUNDER (-35% ARMOR), and breaks 2 POISE." },
+          dmgType: "PHYS", scale: "atk", mult: 1.2, hits: 1, poise: 2, target: "single", apply: ["SUNDER"],
+          desc: "Deals 120% ATK PHYSICAL DMG, inflicts SUNDER (-35% ARMOR), and breaks 2 POISE." },
         { id: "quake_maul", name: "Quake Maul", icon: "quake", kind: "SKILL", cost: 2,
-          dmgType: "PHYS", scale: "atk", mult: 1.58, poise: 3, target: "single", heavy: true, shattersFrost: true,
-          desc: "Heavy PHYSICAL hit (3 POISE). Consumes FROST to trigger SHATTER for huge TRUE DMG." },
+          dmgType: "PHYS", scale: "atk", mult: 1.6, hits: 1, poise: 3, target: "single", heavy: true, shattersFrost: true,
+          desc: "Heavy slam dealing 160% ATK PHYSICAL DMG (3 POISE). Consumes FROST to trigger SHATTER (+120% ATK TRUE DMG)." },
         { id: "iron_verdict", name: "Iron Verdict", icon: "crown", kind: "ULT", cost: 3,
-          dmgType: "TRUE", scale: "atk", mult: 1.1, armorTrueRatio: 0.65, poise: 2, target: "single", heavy: true, selfWard: 28,
-          desc: "Deals PHYSICAL + TRUE DMG scaling with Bram's ARMOR, and grants +28 SHIELD." }
+          dmgType: "TRUE", scale: "atk", mult: 1.1, hits: 1, armorTrueRatio: 0.8, selfWardArmorRatio: 0.75, poise: 2, target: "single", heavy: true,
+          desc: "Deals 110% ATK PHYSICAL DMG + 80% ARMOR TRUE DMG, and grants 75% ARMOR as SHIELD." }
       ]
     },
     {
       id: "lyra", name: "Lyra", title: "Rime Scholar", role: "MAGE",
       color: "#6cb6c9", sprite: "lyra", portrait: "p_lyra",
-      base: { maxHp: 108, atk: 10, mag: 31, armor: 12, mr: 28, crit: 0.18 },
+      base: { maxHp: 110, atk: 10, mag: 32, armor: 12, mr: 28, crit: 0.18 },
       passive: {
         name: "Runic Echo", icon: "bolt",
-        desc: "Triggering MELT or hitting a HEX target refunds +1 Aether and fires a bonus TRUE DMG spark (14 + 30% MAG)."
+        desc: "Triggering MELT or hitting a HEX target refunds +1 Aether and fires a 45% MAG TRUE DMG spark."
       },
       skills: [
         { id: "cinder_bolt", name: "Ash Bolt", icon: "bolt", kind: "BASIC", cost: 0, gainAether: 1,
-          dmgType: "MAGIC", scale: "mag", mult: 1.0, poise: 1, target: "single", apply: ["BURN"],
-          desc: "Basic (+1 Aether). Deals MAGIC DMG and stacks BURN." },
+          dmgType: "MAGIC", scale: "mag", mult: 1.0, hits: 1, poise: 1, target: "single", apply: ["BURN"],
+          desc: "Basic (+1 Aether). Deals 100% MAG MAGIC DMG and stacks BURN (35% MAG per turn)." },
         { id: "frost_shard", name: "Rime Lance", icon: "frost", kind: "SKILL", cost: 1,
-          dmgType: "MAGIC", scale: "mag", mult: 1.12, poise: 2, target: "single", apply: ["FROST"],
-          desc: "Deals MAGIC DMG, inflicts FROST (primes SHATTER or MELT), and breaks 2 POISE." },
+          dmgType: "MAGIC", scale: "mag", mult: 1.15, hits: 1, poise: 2, target: "single", apply: ["FROST"],
+          desc: "Deals 115% MAG MAGIC DMG, inflicts FROST (primes SHATTER or MELT), and breaks 2 POISE." },
         { id: "ember_wave", name: "Ember Wave", icon: "nova", kind: "SKILL", cost: 2,
-          dmgType: "MAGIC", scale: "mag", mult: 1.08, poise: 1, target: "all", apply: ["BURN"], meltsFrost: true, heavy: true,
-          desc: "Hits ALL foes with MAGIC DMG and BURN. Consumes FROST to trigger 1.75× MELT Crit." },
+          dmgType: "MAGIC", scale: "mag", mult: 1.05, hits: 1, poise: 1, target: "all", apply: ["BURN"], meltsFrost: true, heavy: true,
+          desc: "Deals 105% MAG MAGIC DMG + BURN to ALL foes. Consumes FROST for 175% MELT Crit." },
         { id: "astral_rift", name: "Pale Rift", icon: "rift", kind: "ULT", cost: 3,
-          dmgType: "TRUE", scale: "mag", mult: 1.25, perStatusTrue: 14, poise: 2, target: "single", heavy: true,
-          desc: "Deals MAGIC DMG + 14 TRUE DMG for every active status stack on the target." }
+          dmgType: "TRUE", scale: "mag", mult: 1.25, hits: 1, perStatusMagRatio: 0.4, poise: 2, target: "single", heavy: true,
+          desc: "Deals 125% MAG MAGIC DMG + 40% MAG TRUE DMG for each status stack on the target." }
       ]
     },
     {
       id: "sola", name: "Sola", title: "Vigil Keeper", role: "SUPPORT",
       color: "#6da384", sprite: "sola", portrait: "p_sola",
-      base: { maxHp: 122, atk: 12, mag: 25, armor: 22, mr: 34, crit: 0.12 },
+      base: { maxHp: 122, atk: 12, mag: 26, armor: 22, mr: 34, crit: 0.12 },
       passive: {
         name: "Vigil Wick", icon: "lantern",
-        desc: "Healing or granting SHIELD to allies gives them +10 ARMOR & +10 MR (2 turns) and fires a homing MAGIC spark (55% MAG) at the weakest foe."
+        desc: "Healing or granting SHIELD gives allies +25% ARMOR & +25% MR (2t) and fires a 55% MAG MAGIC spark at the weakest foe."
       },
       skills: [
         { id: "wick_lash", name: "Wick Spark", icon: "lantern", kind: "BASIC", cost: 0, gainAether: 1,
-          dmgType: "MAGIC", scale: "mag", mult: 0.92, poise: 1, target: "single", healLowest: 10,
-          desc: "Basic (+1 Aether). Deals MAGIC DMG and heals the most injured ally 10 HP." },
+          dmgType: "MAGIC", scale: "mag", mult: 0.9, hits: 1, poise: 1, target: "single", healLowestMagRatio: 0.45,
+          desc: "Basic (+1 Aether). Deals 90% MAG MAGIC DMG and heals the most injured ally for 45% MAG HP." },
         { id: "hex_glare", name: "Hollow Hex", icon: "hex", kind: "SKILL", cost: 1,
-          dmgType: "MAGIC", scale: "mag", mult: 0.9, poise: 2, target: "single", apply: ["HEX", "MARK"],
-          desc: "Deals MAGIC DMG, inflicts HEX (-35% MR) and MARK (+35% next hit), and breaks 2 POISE." },
+          dmgType: "MAGIC", scale: "mag", mult: 0.9, hits: 1, poise: 2, target: "single", apply: ["HEX", "MARK"],
+          desc: "Deals 90% MAG MAGIC DMG, inflicts HEX (-35% MR) & MARK (+35% next hit), and breaks 2 POISE." },
         { id: "vigil_ward", name: "Vigil Aegis", icon: "aegis", kind: "SKILL", cost: 2,
-          dmgType: "SUP", scale: "mag", mult: 0, poise: 0, target: "squad", squadWard: 26, squadHealBase: 16, squadHealMag: 0.4,
-          desc: "Grants ALL heroes +26 SHIELD and heals HP, cleansing debuffs & triggering Vigil Wick." },
+          dmgType: "SUP", scale: "mag", mult: 0, hits: 0, poise: 0, target: "squad", squadWardMagRatio: 1.0, squadHealMagRatio: 0.8,
+          desc: "Grants ALL heroes 100% MAG as SHIELD and heals 80% MAG HP, cleansing debuffs & triggering Vigil Wick." },
         { id: "salt_ray", name: "Salt Reprisal", icon: "prism", kind: "ULT", cost: 2,
-          dmgType: "TRUE", scale: "mag", mult: 1.25, poise: 2, target: "single", gainAether: 2, squadLifesteal: 0.35,
-          desc: "Deals pure TRUE DMG (ignores ARMOR & MR), refunds +2 Aether, and heals party 35%." }
+          dmgType: "TRUE", scale: "mag", mult: 1.25, hits: 1, poise: 2, target: "single", gainAether: 2, squadLifesteal: 0.35,
+          desc: "Deals 125% MAG TRUE DMG (ignores ARMOR & MR), refunds +2 Aether, and heals party for 35% of DMG dealt." }
       ]
     }
   ],
@@ -222,64 +229,64 @@ window.PALE_DATA = {
   ENEMIES: {
     hound: {
       id: "hound", name: "Crag-Hound", sprite: "hound",
-      maxHp: 108, armor: 24, mr: 12, poise: 3, shards: 48,
+      maxHp: 112, atk: 24, armor: 24, mr: 12, poise: 3, shards: 48,
       intents: [
-        { type: "atk", dmgType: "PHYS", dmg: 21, label: "⚔ 21 PHYS" },
-        { type: "atk", dmgType: "PHYS", dmg: 28, label: "⚔ 28 REND" }
+        { type: "atk", dmgType: "PHYS", mult: 0.9, label: "⚔ 90% PHYS" },
+        { type: "atk", dmgType: "PHYS", mult: 1.2, label: "⚔ 120% REND" }
       ]
     },
     cantor: {
       id: "cantor", name: "Hollow Cantor", sprite: "cantor", float: true,
-      maxHp: 94, armor: 10, mr: 52, poise: 3, shards: 52,
+      maxHp: 96, atk: 24, armor: 10, mr: 52, poise: 3, shards: 52,
       intents: [
-        { type: "aoe", dmgType: "MAGIC", dmg: 13, label: "✦ 13 ALL MAGIC" },
-        { type: "atk", dmgType: "MAGIC", dmg: 25, label: "✦ 25 HEX BOLT" }
+        { type: "aoe", dmgType: "MAGIC", mult: 0.58, label: "✦ 58% ALL MAGIC" },
+        { type: "atk", dmgType: "MAGIC", mult: 1.05, label: "✦ 105% HEX BOLT" }
       ]
     },
     warden: {
       id: "warden", name: "Monolith Warden", sprite: "warden",
-      maxHp: 165, armor: 58, mr: 16, poise: 4, shards: 80,
+      maxHp: 168, atk: 28, armor: 58, mr: 16, poise: 4, shards: 80,
       intents: [
-        { type: "atk", dmgType: "PHYS", dmg: 29, label: "⚔ 29 HALBERD" },
-        { type: "ward", amt: 30, label: "🛡 +30 SHIELD" },
-        { type: "aoe", dmgType: "PHYS", dmg: 16, label: "⚔ 16 QUAKE" }
+        { type: "atk", dmgType: "PHYS", mult: 1.05, label: "⚔ 105% HALBERD" },
+        { type: "ward", amtRatio: 0.55, label: "🛡 +SHIELD TEAM" },
+        { type: "aoe", dmgType: "PHYS", mult: 0.6, label: "⚔ 60% ALL QUAKE" }
       ]
     },
     sovereign: {
       id: "sovereign", name: "The Pale Sovereign", sprite: "sovereign", isBoss: true, float: true,
-      maxHp: 410, armor: 46, mr: 44, poise: 6, shards: 260,
+      maxHp: 420, atk: 32, armor: 46, mr: 44, poise: 6, shards: 260,
       intents: [
-        { type: "aoe", dmgType: "MAGIC", dmg: 19, label: "✦ 19 PALE DELUGE" },
-        { type: "atk", dmgType: "TRUE", dmg: 24, label: "◆ 24 TRUE EDICT" },
-        { type: "atk", dmgType: "PHYS", dmg: 36, label: "⚔ 36 TWIN CLEAVE" },
-        { type: "ward", amt: 40, label: "🛡 +40 AEGIS" }
+        { type: "aoe", dmgType: "MAGIC", mult: 0.62, label: "✦ 62% ALL MAGIC" },
+        { type: "atk", dmgType: "TRUE", mult: 0.75, label: "◆ 75% TRUE EDICT" },
+        { type: "atk", dmgType: "PHYS", mult: 1.15, label: "⚔ 115% CLEAVE" },
+        { type: "ward", amtRatio: 0.9, label: "🛡 +AEGIS" }
       ]
     }
   },
 
   ITEMS: [
-    { id: "c_maul", name: "Weathered Iron Head", slot: "weapon", icon: "maul", rarity: "COMMON", cost: 45, stats: { atk: 7, crit: 0.04 }, eff: "Basic attacks deal +5 PHYSICAL DMG." },
-    { id: "c_rod", name: "Salt-Etched Rod", slot: "weapon", icon: "bolt", rarity: "COMMON", cost: 45, stats: { mag: 7, crit: 0.04 }, eff: "Magic skills deal +5 MAGIC DMG." },
-    { id: "c_plate", name: "Riveted Shoulderplate", slot: "armor", icon: "armor", rarity: "COMMON", cost: 42, stats: { maxHp: 22, armor: 12 }, eff: "Start fights with +12 SHIELD." },
-    { id: "c_cloak", name: "Mist-Woven Cloak", slot: "armor", icon: "armor", rarity: "COMMON", cost: 42, stats: { maxHp: 18, mr: 14 }, eff: "Start fights with +12 SHIELD." },
+    { id: "c_maul", name: "Weathered Iron Head", slot: "weapon", icon: "maul", rarity: "COMMON", cost: 45, stats: { atk: 7, crit: 0.04 }, eff: "Basic attacks deal +15% PHYSICAL DMG." },
+    { id: "c_rod", name: "Salt-Etched Rod", slot: "weapon", icon: "bolt", rarity: "COMMON", cost: 45, stats: { mag: 7, crit: 0.04 }, eff: "Magic skills deal +15% MAGIC DMG." },
+    { id: "c_plate", name: "Riveted Shoulderplate", slot: "armor", icon: "armor", rarity: "COMMON", cost: 42, stats: { maxHp: 22, armor: 12 }, eff: "Start fights with 12% Max HP as SHIELD." },
+    { id: "c_cloak", name: "Mist-Woven Cloak", slot: "armor", icon: "armor", rarity: "COMMON", cost: 42, stats: { maxHp: 18, mr: 14 }, eff: "Start fights with 12% Max HP as SHIELD." },
     { id: "c_scale", name: "Ledger's Brass Scale", slot: "relic", icon: "relic", rarity: "COMMON", cost: 50, stats: { atk: 4, mag: 4 }, eff: "+15% Saltglass harvested from monsters." },
     { id: "c_brooch", name: "Vigil Linen Pin", slot: "relic", icon: "shrine", rarity: "COMMON", cost: 52, stats: { maxHp: 16, crit: 0.07 }, eff: "+15% healing received." },
 
-    { id: "r_axe", name: "Plate-Cracker Axe", slot: "weapon", icon: "sunder", rarity: "RARE", cost: 120, stats: { atk: 14, crit: 0.08 }, eff: "PHYSICAL attacks ignore 15 ARMOR.", special: "armPen15" },
-    { id: "r_staff", name: "Glacier Prism Staff", slot: "weapon", icon: "frost", rarity: "RARE", cost: 124, stats: { mag: 15, crit: 0.08 }, eff: "MAGIC attacks ignore 15 MR.", special: "mrPen15" },
-    { id: "r_bastion", name: "Limestone Cuirass", slot: "armor", icon: "aegis", rarity: "RARE", cost: 118, stats: { maxHp: 38, armor: 22, mr: 8 }, eff: "Start fights with +24 SHIELD.", special: "startWard24" },
+    { id: "r_axe", name: "Plate-Cracker Axe", slot: "weapon", icon: "sunder", rarity: "RARE", cost: 120, stats: { atk: 14, crit: 0.08 }, eff: "PHYSICAL attacks ignore 25% of enemy ARMOR.", special: "armPen25" },
+    { id: "r_staff", name: "Glacier Prism Staff", slot: "weapon", icon: "frost", rarity: "RARE", cost: 124, stats: { mag: 15, crit: 0.08 }, eff: "MAGIC attacks ignore 25% of enemy MR.", special: "mrPen25" },
+    { id: "r_bastion", name: "Limestone Cuirass", slot: "armor", icon: "aegis", rarity: "RARE", cost: 118, stats: { maxHp: 38, armor: 22, mr: 8 }, eff: "Start fights with 20% Max HP as SHIELD.", special: "startWard20p" },
     { id: "r_robe", name: "Warden's Stole", slot: "armor", icon: "lantern", rarity: "RARE", cost: 122, stats: { maxHp: 30, armor: 10, mr: 24 }, eff: "Heals & SHIELD grants are +25% stronger.", special: "healAmp25" },
-    { id: "r_signet", name: "Fracture Signet", slot: "relic", icon: "quake", rarity: "RARE", cost: 138, stats: { atk: 7, mag: 7, crit: 0.1 }, eff: "Breaking POISE deals 26 TRUE DMG.", special: "poiseTrue26" },
+    { id: "r_signet", name: "Fracture Signet", slot: "relic", icon: "quake", rarity: "RARE", cost: 138, stats: { atk: 7, mag: 7, crit: 0.1 }, eff: "Breaking POISE deals 90% ATK/MAG as TRUE DMG.", special: "poiseTrue90" },
     { id: "r_bell", name: "Salt-Guild Chime", slot: "relic", icon: "relic", rarity: "RARE", cost: 142, stats: { mag: 8, mr: 10 }, eff: "Start every battle with +1 Aether.", special: "startAether1" },
 
     { id: "e_blade", name: "Sun-Cracked Maul", slot: "weapon", icon: "sword", rarity: "EPIC", cost: 240, stats: { atk: 24, crit: 0.14 }, eff: "Critical hits deal +25% bonus TRUE DMG.", special: "critTrue25" },
     { id: "e_codex", name: "Rimefire Treatise", slot: "weapon", icon: "nova", rarity: "EPIC", cost: 248, stats: { mag: 26, crit: 0.12 }, eff: "SHATTER and MELT reactions deal +35% DMG.", special: "reactAmp35" },
-    { id: "e_aegis", name: "Warden's Basalt Shell", slot: "armor", icon: "aegis", rarity: "EPIC", cost: 232, stats: { maxHp: 58, armor: 32, mr: 20 }, eff: "+40 Start SHIELD & 12 TRUE DMG thorns.", special: "thorns12" },
+    { id: "e_aegis", name: "Warden's Basalt Shell", slot: "armor", icon: "aegis", rarity: "EPIC", cost: 232, stats: { maxHp: 58, armor: 32, mr: 20 }, eff: "Start with 25% Max HP SHIELD & 35% ARMOR TRUE DMG thorns.", special: "thorns35" },
     { id: "e_chalice", name: "Ashen Chalice", slot: "relic", icon: "shrine", rarity: "EPIC", cost: 258, stats: { maxHp: 34, atk: 10, mag: 10 }, eff: "Heal for 22% of all damage dealt.", special: "vamp22" },
 
     { id: "u_verdict", name: "★ Pale Edict", slot: "weapon", icon: "crown", rarity: "UNIQUE", cost: 420, stats: { atk: 34, mag: 16, crit: 0.2 }, eff: "UNIQUE: 30% of all PHYSICAL & MAGIC DMG adds bonus TRUE DMG.", special: "trueConvert30" },
-    { id: "u_lantern", name: "★ First Vigil Lantern", slot: "relic", icon: "prism", rarity: "UNIQUE", cost: 435, stats: { mag: 28, armor: 18, mr: 26 }, eff: "UNIQUE: +14 party SHIELD each turn & +1 Aether refund.", special: "eclipseAura" },
-    { id: "u_heart", name: "★ Sovereign's Heart", slot: "armor", icon: "rift", rarity: "UNIQUE", cost: 410, stats: { maxHp: 85, armor: 38, mr: 38 }, eff: "UNIQUE: +60 SHIELD; taking hits boosts ATK & MAG +12%.", special: "kilnHeart" }
+    { id: "u_lantern", name: "★ First Vigil Lantern", slot: "relic", icon: "prism", rarity: "UNIQUE", cost: 435, stats: { mag: 28, armor: 18, mr: 26 }, eff: "UNIQUE: +40% MAG party SHIELD each turn & +1 Aether refund.", special: "eclipseAura" },
+    { id: "u_heart", name: "★ Sovereign's Heart", slot: "armor", icon: "rift", rarity: "UNIQUE", cost: 410, stats: { maxHp: 85, armor: 38, mr: 38 }, eff: "UNIQUE: Start with 35% Max HP SHIELD; taking hits boosts ATK & MAG +12%.", special: "kilnHeart" }
   ],
 
   FLOORS: [
