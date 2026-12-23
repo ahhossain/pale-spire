@@ -28,21 +28,37 @@ const mitigate = (raw, resist) => {
   return raw * (eff >= 0 ? 100 / (100 + eff) : 2 - 100 / (100 - eff));
 };
 
-// ===== THREE.JS SCENE SETUP (Optimized for 60 FPS across laptops & HiDPI screens) =====
+// ===== THREE.JS SCENE SETUP (Ultra-Fast WebGL + Software-Renderer Auto-Scaling) =====
 let vpW = window.innerWidth;
 let vpH = window.innerHeight;
 const stageEl = document.getElementById("stage3d");
 const renderer = new THREE.WebGLRenderer({
-  antialias: (window.devicePixelRatio || 1) < 1.5,
+  antialias: false,
   powerPreference: "high-performance",
+  precision: "mediump",
   stencil: false
 });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
-renderer.setSize(vpW, vpH);
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFShadowMap;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.12;
+renderer.shadowMap.enabled = false;
+renderer.toneMapping = THREE.NoToneMapping;
+
+// Detect software WebGL (SwiftShader / llvmpipe / WARP) so we immediately scale cleanly!
+let gpuName = "WebGL";
+let isSoftwareGpu = false;
+try {
+  const gl = renderer.getContext();
+  const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+  if (dbg) {
+    gpuName = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || "WebGL");
+    isSoftwareGpu = /swiftshader|llvmpipe|software|basic render|mesa offscreen/i.test(gpuName);
+  }
+} catch {}
+
+let renderScale = isSoftwareGpu ? 0.55 : (vpW * vpH > 1440 * 900 ? 0.85 : 1.0);
+const applyRenderScale = () => {
+  renderer.setPixelRatio(renderScale);
+  renderer.setSize(vpW, vpH, false);
+};
+applyRenderScale();
 stageEl.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -1614,16 +1630,42 @@ renderer.domElement.addEventListener("click", (ev) => {
   if (hit) inspectUnit(hit.type, hit.idx);
 });
 
-// ===== MAIN 60FPS THREE.JS RENDER LOOP (with Auto-Adaptive Shadow/DPR Guard) =====
+// ===== MAIN 60FPS THREE.JS RENDER LOOP (with Auto-Adaptive Resolution Scaling & FPS Readout) =====
 const clock = new THREE.Clock();
+const perfPillEl = document.getElementById("perfPill");
 let perfFrames = 0;
 let perfAccumMs = 0;
 let perfLastTick = performance.now();
 let lowPerfStrikes = 0;
-window.__palePerf = { fps: 60, avgFrameMs: 16.6, quality: "high" };
+let manualScaleOverride = false;
+window.__palePerf = { fps: 60, avgFrameMs: 16.6, scale: renderScale, gpu: gpuName, calls: 0 };
+
+const updatePerfPill = (fps, avgMs, calls) => {
+  if (!perfPillEl) return;
+  const pct = Math.round(renderScale * 100);
+  perfPillEl.textContent = `${fps} FPS · ${pct}%${isSoftwareGpu ? " SW" : ""}`;
+  perfPillEl.title = `${fps} FPS (${avgMs}ms/frame) · ${calls} draw calls · ${gpuName}\nClick to cycle resolution scale (100% / 75% / 55%)`;
+  perfPillEl.style.borderColor = fps >= 45 ? "var(--line-gold)" : fps >= 28 ? "var(--c-burn)" : "var(--crimson)";
+};
+
+if (perfPillEl) {
+  perfPillEl.onclick = () => {
+    manualScaleOverride = true;
+    renderScale = renderScale > 0.85 ? 0.75 : renderScale > 0.62 ? 0.55 : 1.0;
+    applyRenderScale();
+    SFX.ui();
+    updatePerfPill(window.__palePerf.fps, window.__palePerf.avgFrameMs, window.__palePerf.calls);
+  };
+}
 
 function animate() {
   requestAnimationFrame(animate);
+  if (document.hidden) {
+    perfLastTick = performance.now();
+    clock.getDelta();
+    return;
+  }
+
   const now = performance.now();
   const frameMs = now - perfLastTick;
   perfLastTick = now;
@@ -1632,19 +1674,19 @@ function animate() {
   if (perfAccumMs >= 1000) {
     const fps = Math.round((perfFrames * 1000) / perfAccumMs);
     const avgMs = +(perfAccumMs / perfFrames).toFixed(1);
-    window.__palePerf.fps = fps;
-    window.__palePerf.avgFrameMs = avgMs;
-    // If device is on software WebGL / slow GPU (< 28 FPS for 2s), step down cleanly automatically!
-    if (fps < 28 && !document.hidden) {
+    const calls = renderer.info.render.calls;
+    window.__palePerf = { fps, avgFrameMs: avgMs, scale: renderScale, gpu: gpuName, calls };
+    if (!manualScaleOverride && fps < 35) {
       lowPerfStrikes++;
-      if (lowPerfStrikes >= 2 && renderer.shadowMap.enabled) {
-        renderer.shadowMap.enabled = false;
-        renderer.setPixelRatio(1);
-        window.__palePerf.quality = "performance";
+      if (lowPerfStrikes >= 2 && renderScale > 0.55) {
+        renderScale = renderScale > 0.75 ? 0.72 : 0.55;
+        applyRenderScale();
+        lowPerfStrikes = 0;
       }
     } else {
       lowPerfStrikes = 0;
     }
+    updatePerfPill(fps, avgMs, calls);
     perfFrames = 0;
     perfAccumMs = 0;
   }
@@ -1777,7 +1819,7 @@ window.addEventListener("resize", () => {
   vpH = window.innerHeight;
   camera.aspect = vpW / vpH;
   camera.updateProjectionMatrix();
-  renderer.setSize(vpW, vpH);
+  applyRenderScale();
   if (state.mode === "COMBAT") updateTrackedOverlayCoords();
 });
 

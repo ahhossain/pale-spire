@@ -5,10 +5,7 @@ import * as THREE from "three";
 //  - Hollow Cantor: Floating legless tattered shroud with 3-eyed porcelain choir-mask & detached pale hands
 
 function shadowMesh(geo, mat) {
-  const m = new THREE.Mesh(geo, mat);
-  m.castShadow = true;
-  m.receiveShadow = false;
-  return m;
+  return new THREE.Mesh(geo, mat);
 }
 
 export class EnemyRig {
@@ -21,7 +18,7 @@ export class EnemyRig {
     this.root.add(this.bodyRoot);
 
     const blob = new THREE.Mesh(
-      new THREE.PlaneGeometry(rigType === "hound" ? 2.15 : 1.75, rigType === "hound" ? 2.15 : 1.75),
+      new THREE.PlaneGeometry(rigType === "hound" ? 2.45 : 1.95, rigType === "hound" ? 2.45 : 1.95),
       mats.shadowBlob
     );
     blob.rotation.x = -Math.PI / 2;

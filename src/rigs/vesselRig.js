@@ -4,10 +4,7 @@ import * as THREE from "three";
 // Physically rebuilds Mask, Weapon, Cloak, Armor/Pauldrons, and Gauntlets in real time!
 
 function shadowMesh(geo, mat) {
-  const m = new THREE.Mesh(geo, mat);
-  m.castShadow = true;
-  m.receiveShadow = false;
-  return m;
+  return new THREE.Mesh(geo, mat);
 }
 
 export class VesselRig {
@@ -18,7 +15,7 @@ export class VesselRig {
     this.root.add(this.bodyRoot);
 
     // Grounded contact shadow disc (zero GPU shadow-pass cost!)
-    const blob = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 1.75), mats.shadowBlob);
+    const blob = new THREE.Mesh(new THREE.PlaneGeometry(2.05, 2.05), mats.shadowBlob);
     blob.rotation.x = -Math.PI / 2;
     blob.position.y = 0.02;
     this.root.add(blob);

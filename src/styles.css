@@ -63,11 +63,12 @@ html, body {
   display: inline-flex; align-items: center; gap: 6px;
   background: var(--obsidian-panel); border: 1px solid var(--line-gold);
   border-radius: 6px; padding: 5px 11px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55);
   font-weight: 800; font-size: 11.5px; letter-spacing: 0.08em; color: var(--porcelain);
 }
 .k-pill.salt-pill { color: var(--gold-bright); transition: transform 0.15s; }
 .k-pill.salt-pill.bump { transform: scale(1.16); border-color: var(--gold-bright); }
+.k-pill.perf-pill { cursor: pointer; font-size: 10px; color: var(--porcelain-dim); font-variant-numeric: tabular-nums; }
+.k-pill.perf-pill:hover { background: var(--obsidian-3); color: var(--gold-bright); }
 .k-pill svg { width: 15px; height: 15px; color: var(--gold); flex-shrink: 0; }
 
 .combat-center-hud {
