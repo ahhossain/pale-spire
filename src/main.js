@@ -28,23 +28,33 @@ const mitigate = (raw, resist) => {
   return raw * (eff >= 0 ? 100 / (100 + eff) : 2 - 100 / (100 - eff));
 };
 
-// ===== THREE.JS SCENE SETUP =====
+// ===== THREE.JS SCENE SETUP (Optimized for 60 FPS across laptops & HiDPI screens) =====
+let vpW = window.innerWidth;
+let vpH = window.innerHeight;
 const stageEl = document.getElementById("stage3d");
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-renderer.setSize(window.innerWidth, window.innerHeight);
+const renderer = new THREE.WebGLRenderer({
+  antialias: (window.devicePixelRatio || 1) < 1.5,
+  powerPreference: "high-performance",
+  stencil: false
+});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+renderer.setSize(vpW, vpH);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.12;
 stageEl.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(32, window.innerWidth / window.innerHeight, 0.5, 90);
+const camera = new THREE.PerspectiveCamera(32, vpW / vpH, 0.5, 90);
 const camPosCur = new THREE.Vector3(0.4, 2.75, 5.4);
 const camLookCur = new THREE.Vector3(0, 1.12, 0);
 const camPosGoal = camPosCur.clone();
 const camLookGoal = camLookCur.clone();
+const scratchProj = new THREE.Vector3();
+const scratchCamPos = new THREE.Vector3();
+const scratchCamLook = new THREE.Vector3();
+const scratchPunchDir = new THREE.Vector3();
 camera.position.copy(camPosCur);
 camera.lookAt(camLookCur);
 
@@ -189,11 +199,11 @@ function estSkillDmg(sk, e) {
 
 // ===== 3D TO SCREEN PROJECTION =====
 function worldToScreen(vec3) {
-  const v = vec3.clone().project(camera);
+  scratchProj.copy(vec3).project(camera);
   return {
-    x: (v.x * 0.5 + 0.5) * window.innerWidth,
-    y: (-v.y * 0.5 + 0.5) * window.innerHeight,
-    visible: v.z < 1
+    x: (scratchProj.x * 0.5 + 0.5) * vpW,
+    y: (-scratchProj.y * 0.5 + 0.5) * vpH,
+    visible: scratchProj.z < 1
   };
 }
 
@@ -1014,12 +1024,18 @@ function syncUnitPlates() {
 }
 
 function updateTrackedOverlayCoords() {
-  for (const item of trackedOverlays) {
+  for (let i = 0; i < trackedOverlays.length; i++) {
+    const item = trackedOverlays[i];
     const sp = worldToScreen(item.getWorldPos());
-    let top = sp.y + item.offsetY;
-    if (item.minTop !== undefined) top = Math.max(item.minTop, top);
-    item.el.style.left = `${sp.x}px`;
-    item.el.style.top = `${top}px`;
+    const x = Math.round(sp.x);
+    let y = Math.round(sp.y + item.offsetY);
+    if (item.minTop !== undefined && y < item.minTop) y = item.minTop;
+    if (item.lastX !== x || item.lastY !== y) {
+      item.lastX = x;
+      item.lastY = y;
+      item.el.style.left = `${x}px`;
+      item.el.style.top = `${y}px`;
+    }
   }
 }
 
@@ -1531,29 +1547,36 @@ function openEndModal(won) {
   document.getElementById("endOverlay").classList.add("open");
 }
 
-// ===== 3D RAYCASTING (CLICK & HOVER ON 3D HERO / ENEMIES) =====
+// ===== FAST SINGLE-BOX 3D RAYCASTING (3-4 Hitboxes instead of 150+ decorative meshes!) =====
 const raycaster = new THREE.Raycaster();
 const pointerNdc = new THREE.Vector2();
+let lastHoverCheck = 0;
 
 function raycastUnits(clientX, clientY) {
-  pointerNdc.x = (clientX / window.innerWidth) * 2 - 1;
-  pointerNdc.y = -(clientY / window.innerHeight) * 2 + 1;
+  pointerNdc.x = (clientX / vpW) * 2 - 1;
+  pointerNdc.y = -(clientY / vpH) * 2 + 1;
   raycaster.setFromCamera(pointerNdc, camera);
-  const roots = [vesselRig.root, ...enemyRigs.filter((_, i) => state.enemies[i]?.hp > 0).map(r => r.root)];
-  const hits = raycaster.intersectObjects(roots, true);
-  for (const h of hits) {
-    if (h.object.userData?.unitRef) return h.object.userData.unitRef;
+  const hitboxes = [vesselRig.hitbox];
+  for (let i = 0; i < enemyRigs.length; i++) {
+    if (state.enemies[i]?.hp > 0) hitboxes.push(enemyRigs[i].hitbox);
   }
-  return null;
+  const hits = raycaster.intersectObjects(hitboxes, false);
+  return hits.length ? hits[0].object.userData.unitRef : null;
 }
 
 renderer.domElement.addEventListener("pointermove", (ev) => {
   if (state.mode !== "COMBAT" || state.busy) return;
   const armed = getArmedEntry();
   if (!armed) { state.hoverTarget = null; return; }
+  const now = performance.now();
+  if (now - lastHoverCheck < 32) return;
+  lastHoverCheck = now;
+
   const hit = raycastUnits(ev.clientX, ev.clientY);
   const valid = hit && (armed.skill.target === "self" ? hit.type === "hero" : hit.type === "enemy");
-  state.hoverTarget = valid ? hit : null;
+  const next = valid ? hit : null;
+  if (next?.type === state.hoverTarget?.type && next?.idx === state.hoverTarget?.idx) return;
+  state.hoverTarget = next;
 
   platesLayer.querySelectorAll(".target-ind").forEach(el => {
     if (!state.hoverTarget) { el.classList.remove("hovered"); return; }
@@ -1591,35 +1614,66 @@ renderer.domElement.addEventListener("click", (ev) => {
   if (hit) inspectUnit(hit.type, hit.idx);
 });
 
-// ===== MAIN 60FPS THREE.JS RENDER LOOP =====
+// ===== MAIN 60FPS THREE.JS RENDER LOOP (with Auto-Adaptive Shadow/DPR Guard) =====
 const clock = new THREE.Clock();
+let perfFrames = 0;
+let perfAccumMs = 0;
+let perfLastTick = performance.now();
+let lowPerfStrikes = 0;
+window.__palePerf = { fps: 60, avgFrameMs: 16.6, quality: "high" };
+
 function animate() {
   requestAnimationFrame(animate);
+  const now = performance.now();
+  const frameMs = now - perfLastTick;
+  perfLastTick = now;
+  perfFrames++;
+  perfAccumMs += frameMs;
+  if (perfAccumMs >= 1000) {
+    const fps = Math.round((perfFrames * 1000) / perfAccumMs);
+    const avgMs = +(perfAccumMs / perfFrames).toFixed(1);
+    window.__palePerf.fps = fps;
+    window.__palePerf.avgFrameMs = avgMs;
+    // If device is on software WebGL / slow GPU (< 28 FPS for 2s), step down cleanly automatically!
+    if (fps < 28 && !document.hidden) {
+      lowPerfStrikes++;
+      if (lowPerfStrikes >= 2 && renderer.shadowMap.enabled) {
+        renderer.shadowMap.enabled = false;
+        renderer.setPixelRatio(1);
+        window.__palePerf.quality = "performance";
+      }
+    } else {
+      lowPerfStrikes = 0;
+    }
+    perfFrames = 0;
+    perfAccumMs = 0;
+  }
+
   const dt = Math.min(0.05, clock.getDelta());
   const elapsed = clock.elapsedTime;
 
   arena.update(dt, elapsed);
   vfx.update(dt);
   vesselRig.update(dt, elapsed, state.mode === "FORGE");
-  enemyRigs.forEach(rig => rig.update(dt, elapsed));
+  for (let i = 0; i < enemyRigs.length; i++) enemyRigs[i].update(dt, elapsed);
 
-  // Smooth Camera Glide + Hades Combat Punch & Shake
+  // Smooth Camera Glide + Hades Combat Punch & Shake (zero allocations!)
   camPosCur.lerp(camPosGoal, Math.min(1, dt * 5.2));
   camLookCur.lerp(camLookGoal, Math.min(1, dt * 5.2));
-  const finalCamPos = camPosCur.clone();
-  const finalLook = camLookCur.clone();
+  scratchCamPos.copy(camPosCur);
+  scratchCamLook.copy(camLookCur);
 
   if (vfx.cameraPunch > 0.01) {
-    const dir = vfx.punchTarget.clone().sub(finalCamPos).normalize();
-    finalCamPos.addScaledVector(dir, vfx.cameraPunch * 1.45);
-    finalLook.lerp(vfx.punchTarget, vfx.cameraPunch * 0.25);
+    scratchPunchDir.copy(vfx.punchTarget).sub(scratchCamPos).normalize();
+    scratchCamPos.addScaledVector(scratchPunchDir, vfx.cameraPunch * 1.45);
+    scratchCamLook.lerp(vfx.punchTarget, vfx.cameraPunch * 0.25);
   }
   if (vfx.shake > 0.005) {
-    finalCamPos.x += (Math.random() - 0.5) * vfx.shake;
-    finalCamPos.y += (Math.random() - 0.5) * vfx.shake;
+    scratchCamPos.x += (Math.random() - 0.5) * vfx.shake;
+    scratchCamPos.y += (Math.random() - 0.5) * vfx.shake;
   }
-  camera.position.copy(finalCamPos);
-  camera.lookAt(finalLook);
+  camera.position.copy(scratchCamPos);
+  camera.lookAt(scratchCamLook);
 
   // Update 3D Floor Targeting Rings!
   if (state.mode === "COMBAT") {
@@ -1639,13 +1693,13 @@ function animate() {
         const mode = sk.target === "all" ? "all" : sk.target === "random" ? "random" : "single";
         const col = mode === "all" ? "#84dff2" : mode === "random" ? "#f5d896" : "#e06d74";
         const pts = [];
-        state.enemies.forEach((e, i) => {
-          if (e.hp <= 0) return;
+        for (let i = 0; i < state.enemies.length; i++) {
+          if (state.enemies[i].hp <= 0) continue;
           const p = enemyRigs[i].root.position;
           pts.push(p);
           const hov = state.hoverTarget?.type === "enemy" && (mode !== "single" || state.hoverTarget.idx === i);
           ringCfgs.push({ x: p.x, z: p.z, color: col, radius: 1.1, armed: true, hovered: hov });
-        });
+        }
         if (mode === "all" || mode === "random") {
           aoePts = pts;
           aoeCol = col;
@@ -1719,9 +1773,11 @@ window.addEventListener("keydown", (ev) => {
 });
 
 window.addEventListener("resize", () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
+  vpW = window.innerWidth;
+  vpH = window.innerHeight;
+  camera.aspect = vpW / vpH;
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setSize(vpW, vpH);
   if (state.mode === "COMBAT") updateTrackedOverlayCoords();
 });
 

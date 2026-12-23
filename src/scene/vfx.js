@@ -1,8 +1,7 @@
 import * as THREE from "three";
 
-// 3D VFX Engine + Procedural WebAudio SFX
-// Renders real 3D weapon slash arcs, jagged chaining lightning bolts, spell beams, shockwave rings,
-// shattering diamond particles, forge-gold bursts, and dynamic camera shake/punch!
+// Optimized 3D VFX Engine + Procedural WebAudio SFX
+// Zero dynamic PointLight add/remove (eliminates WebGL shader recompilation freezes!)
 
 export const SFX = (() => {
   let ac = null, muted = false;
@@ -53,12 +52,14 @@ export class VfxEngine {
     this.rings = [];
     this.slashes = [];
     this.bolts = [];
-    this.flashes = [];
     this.shake = 0;
     this.cameraPunch = 0;
     this.punchTarget = new THREE.Vector3();
 
     this.diamondGeo = new THREE.OctahedronGeometry(0.11, 0);
+    this.ringGeo = new THREE.RingGeometry(0.65, 0.88, 24);
+    this.slashGeo = new THREE.RingGeometry(0.62, 1.0, 16, 1, -0.9, 1.8);
+    this.flashGeo = new THREE.SphereGeometry(0.32, 8, 6);
   }
 
   addShake(amt) {
@@ -70,12 +71,12 @@ export class VfxEngine {
     this.punchTarget.copy(worldPos);
   }
 
-  spawnBurst(pos, hex, count = 16, speed = 4.6, spreadY = 3.2) {
-    const mat = new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 1 });
-    for (let i = 0; i < count; i++) {
-      const m = new THREE.Mesh(this.diamondGeo, mat.clone());
+  spawnBurst(pos, hex, count = 12, speed = 4.6, spreadY = 3.2) {
+    const n = Math.min(16, count);
+    for (let i = 0; i < n; i++) {
+      const m = new THREE.Mesh(this.diamondGeo, new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 1 }));
       m.position.copy(pos);
-      const s = 0.55 + Math.random() * 1.1;
+      const s = 0.55 + Math.random() * 1.0;
       m.scale.set(s * 0.7, s * 1.35, s * 0.7);
       const a = Math.random() * Math.PI * 2;
       const spd = (0.35 + Math.random() * 0.65) * speed;
@@ -87,14 +88,14 @@ export class VfxEngine {
         vz: Math.sin(a) * spd,
         rotSpeed: (Math.random() - 0.5) * 14,
         life: 0,
-        dur: 0.35 + Math.random() * 0.35
+        dur: 0.32 + Math.random() * 0.3
       });
     }
   }
 
-  spawnRing(pos, hex, maxRadius = 2.4, dur = 0.38) {
+  spawnRing(pos, hex, maxRadius = 2.4, dur = 0.36) {
     const mesh = new THREE.Mesh(
-      new THREE.RingGeometry(0.65, 0.88, 32),
+      this.ringGeo,
       new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false })
     );
     mesh.rotation.x = -Math.PI / 2;
@@ -106,24 +107,25 @@ export class VfxEngine {
 
   spawnSlash(pos, hex, radius = 1.25, tilt = 0.35) {
     const mesh = new THREE.Mesh(
-      new THREE.RingGeometry(radius * 0.62, radius, 20, 1, -0.9, 1.8),
+      this.slashGeo,
       new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false })
     );
     mesh.position.copy(pos);
+    mesh.scale.setScalar(radius);
     mesh.rotation.set(Math.PI / 2 + tilt, (Math.random() - 0.5) * 0.8, -0.6);
     this.group.add(mesh);
-    this.slashes.push({ mesh, life: 0, dur: 0.24 });
+    this.slashes.push({ mesh, baseScale: radius, life: 0, dur: 0.22 });
   }
 
-  spawnLightning(fromPos, toPos, hex = "#84e4f7", segments = 8, dur = 0.26) {
+  spawnLightning(fromPos, toPos, hex = "#84e4f7", segments = 7, dur = 0.24) {
     const pts = [];
     for (let i = 0; i <= segments; i++) {
       const t = i / segments;
       const p = new THREE.Vector3().lerpVectors(fromPos, toPos, t);
       if (i > 0 && i < segments) {
-        p.x += (Math.random() - 0.5) * 0.55;
-        p.y += (Math.random() - 0.5) * 0.45 + Math.sin(t * Math.PI) * 0.35;
-        p.z += (Math.random() - 0.5) * 0.55;
+        p.x += (Math.random() - 0.5) * 0.5;
+        p.y += (Math.random() - 0.5) * 0.4 + Math.sin(t * Math.PI) * 0.32;
+        p.z += (Math.random() - 0.5) * 0.5;
       }
       pts.push(p);
     }
@@ -132,31 +134,34 @@ export class VfxEngine {
       new THREE.TubeGeometry(curve, segments * 2, 0.055, 5, false),
       new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 1 })
     );
-    this.group.add(tube);
-    // Point light flash at impact
-    const pt = new THREE.PointLight(hex, 3.8, 6.5, 1.8);
-    pt.position.copy(toPos);
-    this.group.add(pt);
-    this.bolts.push({ mesh: tube, light: pt, life: 0, dur });
+    const flash = new THREE.Mesh(
+      this.flashGeo,
+      new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.75, depthWrite: false })
+    );
+    flash.position.copy(toPos);
+    this.group.add(tube, flash);
+    this.bolts.push({ mesh: tube, flash, life: 0, dur });
   }
 
-  spawnBeam(fromPos, toPos, hex = "#e8be6a", dur = 0.24) {
+  spawnBeam(fromPos, toPos, hex = "#e8be6a", dur = 0.22) {
     const curve = new THREE.LineCurve3(fromPos, toPos);
     const tube = new THREE.Mesh(
-      new THREE.TubeGeometry(curve, 4, 0.065, 6, false),
+      new THREE.TubeGeometry(curve, 3, 0.065, 5, false),
       new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.95 })
     );
-    this.group.add(tube);
-    const pt = new THREE.PointLight(hex, 3.0, 5.5, 1.8);
-    pt.position.copy(toPos);
-    this.group.add(pt);
-    this.bolts.push({ mesh: tube, light: pt, life: 0, dur });
+    const flash = new THREE.Mesh(
+      this.flashGeo,
+      new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.7, depthWrite: false })
+    );
+    flash.position.copy(toPos);
+    this.group.add(tube, flash);
+    this.bolts.push({ mesh: tube, flash, life: 0, dur });
   }
 
   spawnForgeSwirl(centerPos) {
     SFX.forge();
-    this.spawnRing(centerPos, "#e8be6a", 2.1, 0.48);
-    this.spawnBurst(centerPos.clone().add(new THREE.Vector3(0, 1.0, 0)), "#f0c86e", 20, 3.4, 3.8);
+    this.spawnRing(centerPos, "#e8be6a", 2.1, 0.44);
+    this.spawnBurst(centerPos.clone().add(new THREE.Vector3(0, 1.0, 0)), "#f0c86e", 14, 3.4, 3.6);
   }
 
   update(dt) {
@@ -186,7 +191,6 @@ export class VfxEngine {
         p.vz *= 0.65;
       }
       p.mesh.rotation.y += p.rotSpeed * dt;
-      p.mesh.rotation.x += p.rotSpeed * 0.7 * dt;
       p.mesh.material.opacity = 1 - p.life / p.dur;
     }
 
@@ -195,7 +199,6 @@ export class VfxEngine {
       r.life += dt;
       if (r.life >= r.dur) {
         this.group.remove(r.mesh);
-        r.mesh.geometry.dispose();
         r.mesh.material.dispose();
         this.rings.splice(i, 1);
         continue;
@@ -211,14 +214,13 @@ export class VfxEngine {
       s.life += dt;
       if (s.life >= s.dur) {
         this.group.remove(s.mesh);
-        s.mesh.geometry.dispose();
         s.mesh.material.dispose();
         this.slashes.splice(i, 1);
         continue;
       }
       const u = s.life / s.dur;
       s.mesh.rotation.z += dt * 7.5;
-      s.mesh.scale.setScalar(1 + u * 0.35);
+      s.mesh.scale.setScalar(s.baseScale * (1 + u * 0.32));
       s.mesh.material.opacity = 1 - u;
     }
 
@@ -226,16 +228,17 @@ export class VfxEngine {
       const b = this.bolts[i];
       b.life += dt;
       if (b.life >= b.dur) {
-        this.group.remove(b.mesh);
-        this.group.remove(b.light);
+        this.group.remove(b.mesh, b.flash);
         b.mesh.geometry.dispose();
         b.mesh.material.dispose();
+        b.flash.material.dispose();
         this.bolts.splice(i, 1);
         continue;
       }
       const a = 1 - b.life / b.dur;
       b.mesh.material.opacity = a;
-      b.light.intensity = 3.5 * a;
+      b.flash.material.opacity = a * 0.7;
+      b.flash.scale.setScalar(1 + (1 - a) * 1.4);
     }
   }
 }

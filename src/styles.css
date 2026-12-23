@@ -535,7 +535,7 @@ html, body {
 /* ===== SPOILS & END MODALS ===== */
 .modal-overlay {
   position: absolute; inset: 0; z-index: 46;
-  background: rgba(9, 11, 16, 0.78); backdrop-filter: blur(6px);
+  background: rgba(9, 11, 16, 0.86);
   display: none; align-items: center; justify-content: center; padding: 20px;
 }
 .modal-overlay.open { display: flex; }

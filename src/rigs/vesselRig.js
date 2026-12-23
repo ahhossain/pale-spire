@@ -6,7 +6,7 @@ import * as THREE from "three";
 function shadowMesh(geo, mat) {
   const m = new THREE.Mesh(geo, mat);
   m.castShadow = true;
-  m.receiveShadow = true;
+  m.receiveShadow = false;
   return m;
 }
 
@@ -17,6 +17,21 @@ export class VesselRig {
     this.bodyRoot = new THREE.Group();
     this.root.add(this.bodyRoot);
 
+    // Grounded contact shadow disc (zero GPU shadow-pass cost!)
+    const blob = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 1.75), mats.shadowBlob);
+    blob.rotation.x = -Math.PI / 2;
+    blob.position.y = 0.02;
+    this.root.add(blob);
+
+    // Single fast invisible hitbox for raycasting (replaces 40+ mesh recursive raycasts!)
+    this.hitbox = new THREE.Mesh(
+      new THREE.BoxGeometry(1.35, 2.35, 1.35),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    this.hitbox.position.set(0, 1.18, 0);
+    this.hitbox.userData.unitRef = { type: "hero", idx: 0 };
+    this.root.add(this.hitbox);
+
     this.basePos = new THREE.Vector3(0, 0, 0);
     this.anim = { state: "idle", t: 0, dur: 0.5, targetPos: new THREE.Vector3(), hitIndex: 0 };
     this.flashTimer = 0;
@@ -24,16 +39,13 @@ export class VesselRig {
     this.shieldBubble = null;
     this.parts = {};
     this.accentMat = mats.makeAccent("#c86058", 0.22);
-    this.glowMat = mats.makeCrystal("#e8be6a", 1.3);
-    this.lanternLight = null;
+    this.glowMat = mats.makeCrystal("#e8be6a");
     this.orbitShards = [];
     this.censerPivot = null;
   }
 
   tagUnitRef(ref) {
-    this.root.traverse(obj => {
-      if (obj.isMesh) obj.userData.unitRef = ref;
-    });
+    this.hitbox.userData.unitRef = ref;
   }
 
   buildFromLoadout(loadout) {
@@ -41,13 +53,12 @@ export class VesselRig {
     while (this.bodyRoot.children.length) this.bodyRoot.remove(this.bodyRoot.children[0]);
     this.orbitShards = [];
     this.censerPivot = null;
-    this.lanternLight = null;
 
     const { mask, weapon, cloak, armor, gauntlets } = loadout;
     const build = mask?.build || "tall"; // heavy | agile | tall
     const accentHex = cloak?.accentColor || weapon?.accentHint || "#d4a656";
     this.accentMat = this.mats.makeAccent(accentHex, 0.24);
-    this.glowMat = this.mats.makeCrystal(accentHex, 1.35);
+    this.glowMat = this.mats.makeCrystal(accentHex);
 
     const bw = build === "heavy" ? 1.24 : build === "agile" ? 0.92 : 1.0;
     const bh = build === "heavy" ? 0.98 : build === "agile" ? 0.96 : 1.08;
@@ -128,8 +139,8 @@ export class VesselRig {
     const uArmR = shadowMesh(upperArmGeo, this.mats.darkArmor); uArmR.position.y = -0.32 * bh;
     armL.add(uArmL); armR.add(uArmR);
 
-    // Default sleek shoulder caps (upgraded visually when Armor aspect is equipped!)
-    const capGeo = new THREE.SphereGeometry(0.14 * bw, 8, 6);
+    // Default sleek shoulder caps
+    const capGeo = new THREE.SphereGeometry(0.14 * bw, 7, 6);
     armL.add(shadowMesh(capGeo, this.mats.darkArmor));
     armR.add(shadowMesh(capGeo, this.mats.darkArmor));
 
@@ -152,16 +163,11 @@ export class VesselRig {
     // Optional Climb Aspect 5: GAUNTLETS!
     if (gauntlets) this._buildGauntlets(handL, handR, torso, gauntlets.gauntletStyle);
 
-    // Translucent Protective Shield Dome (hidden until hero has SHIELD > 0)
-    const shieldMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color("#88bed9"),
-      emissive: new THREE.Color("#68a8c9"),
-      emissiveIntensity: 0.45,
+    // Fast Translucent Protective Shield Dome
+    const shieldMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color("#84c4e2"),
       transparent: true,
-      opacity: 0.16,
-      roughness: 0.15,
-      metalness: 0.2,
-      wireframe: false,
+      opacity: 0.18,
       side: THREE.DoubleSide,
       depthWrite: false
     });
@@ -311,10 +317,6 @@ export class VesselRig {
       const ring = shadowMesh(new THREE.TorusGeometry(0.15, 0.018, 6, 12), this.mats.gold);
       ring.position.y = -0.54;
       this.censerPivot.add(chain, cage, ring);
-
-      this.lanternLight = new THREE.PointLight("#f2c26b", 2.2, 6.5, 1.8);
-      this.lanternLight.position.set(0, -0.54, 0);
-      this.censerPivot.add(this.lanternLight);
     }
 
     // Rime Shroud adds tall crystalline collar shards
@@ -348,7 +350,7 @@ export class VesselRig {
       handR.add(g);
     } else if (style === "daggers") {
       // Twin Curved Obsidian & Venom-Jade Daggers in BOTH hands!
-      const poisonMat = this.mats.makeCrystal("#59b88a", 1.15);
+      const poisonMat = this.mats.makeCrystal("#59b88a");
       const makeDagger = (flip) => {
         const d = new THREE.Group();
         d.rotation.x = Math.PI / 2 - 0.15;
@@ -370,7 +372,7 @@ export class VesselRig {
       handL.add(makeDagger(-1));
     } else if (style === "rod") {
       // Gold-Coiled Lightning Conductor Rod + Orbiting Pale-Opal Arc Shards!
-      const arcMat = this.mats.makeCrystal("#80dff2", 1.7);
+      const arcMat = this.mats.makeCrystal("#80dff2");
       const g = new THREE.Group();
       g.rotation.x = Math.PI / 2 - 0.72;
       const shaft = shadowMesh(new THREE.CylinderGeometry(0.032, 0.04, 1.85, 7), this.mats.obsidian);
@@ -385,18 +387,14 @@ export class VesselRig {
       const orb = shadowMesh(new THREE.OctahedronGeometry(0.16, 0), arcMat);
       orb.position.y = 1.46;
       g.add(orb);
-      const pt = new THREE.PointLight("#7cdcf0", 1.8, 5, 1.8);
-      pt.position.y = 1.46;
-      g.add(pt);
       weaponTip.position.set(0, 1.46, 0);
       g.add(weaponTip);
       handR.add(g);
 
-      // Add floating crystal shard halo behind back (like Image 2!)
       this._addOrbitingShards(torso, arcMat, 5);
     } else {
       // Cinder Staff (Bronze-Gold Kiln Brazier Staff + Orbiting Molten Shards!)
-      const emberMat = this.mats.makeCrystal("#f08d49", 1.6);
+      const emberMat = this.mats.makeCrystal("#f08d49");
       const g = new THREE.Group();
       g.rotation.x = Math.PI / 2 - 0.7;
       const shaft = shadowMesh(new THREE.CylinderGeometry(0.035, 0.044, 1.9, 7), this.mats.darkArmor);
@@ -406,9 +404,7 @@ export class VesselRig {
       cradle.rotation.z = -Math.PI * 0.7;
       const core = shadowMesh(new THREE.OctahedronGeometry(0.14, 0), emberMat);
       core.position.y = 1.42;
-      const pt = new THREE.PointLight("#f08d49", 1.9, 5.5, 1.8);
-      pt.position.y = 1.42;
-      g.add(shaft, cradle, core, pt);
+      g.add(shaft, cradle, core);
       weaponTip.position.set(0, 1.42, 0);
       g.add(weaponTip);
       handR.add(g);

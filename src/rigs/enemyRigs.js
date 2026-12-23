@@ -7,7 +7,7 @@ import * as THREE from "three";
 function shadowMesh(geo, mat) {
   const m = new THREE.Mesh(geo, mat);
   m.castShadow = true;
-  m.receiveShadow = true;
+  m.receiveShadow = false;
   return m;
 }
 
@@ -19,6 +19,22 @@ export class EnemyRig {
     this.root = new THREE.Group();
     this.bodyRoot = new THREE.Group();
     this.root.add(this.bodyRoot);
+
+    const blob = new THREE.Mesh(
+      new THREE.PlaneGeometry(rigType === "hound" ? 2.15 : 1.75, rigType === "hound" ? 2.15 : 1.75),
+      mats.shadowBlob
+    );
+    blob.rotation.x = -Math.PI / 2;
+    blob.position.y = 0.02;
+    this.root.add(blob);
+
+    this.hitbox = new THREE.Mesh(
+      new THREE.BoxGeometry(1.6, rigType === "hound" ? 1.85 : 2.5, 1.8),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    this.hitbox.position.set(0, rigType === "hound" ? 0.95 : 1.28, 0);
+    this.hitbox.userData.unitRef = { type: "enemy", idx: enemyIdx };
+    this.root.add(this.hitbox);
 
     this.basePos = new THREE.Vector3();
     this.anim = { state: "idle", t: 0, dur: 0.5, targetPos: new THREE.Vector3() };
@@ -32,13 +48,10 @@ export class EnemyRig {
     else this._buildCantor();
 
     this._buildStatusOverlays();
-    this.tagUnitRef({ type: "enemy", idx: enemyIdx });
   }
 
   tagUnitRef(ref) {
-    this.root.traverse(obj => {
-      if (obj.isMesh) obj.userData.unitRef = ref;
-    });
+    this.hitbox.userData.unitRef = ref;
   }
 
   _buildHound() {
@@ -198,20 +211,14 @@ export class EnemyRig {
     handR.add(makeHand());
     torso.add(handL, handR);
 
-    // Eerie violet-opal inner aura light
-    const aura = new THREE.PointLight("#92b8cc", 1.1, 4.5, 1.8);
-    aura.position.set(0, 0.2, 0.2);
-    torso.add(aura);
-
     this.parts = { torso, head, handL, handR, height: 2.45 };
   }
 
   _buildStatusOverlays() {
     // 3D Ice Crystal prison when FROSTed
     const frostGroup = new THREE.Group();
-    const frostMat = new THREE.MeshStandardMaterial({
-      color: "#8ce0f0", emissive: "#58b8cc", emissiveIntensity: 0.75,
-      transparent: true, opacity: 0.42, roughness: 0.12, metalness: 0.2, depthWrite: false
+    const frostMat = new THREE.MeshBasicMaterial({
+      color: "#8ce0f0", transparent: true, opacity: 0.44, depthWrite: false
     });
     for (let i = 0; i < 4; i++) {
       const a = (i / 4) * Math.PI * 2 + 0.4;
@@ -226,7 +233,7 @@ export class EnemyRig {
 
     // 3D Gold MARK halo ring spinning above enemy
     const markRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.55, 0.032, 6, 20),
+      new THREE.TorusGeometry(0.55, 0.032, 6, 18),
       this.mats.goldGlow
     );
     markRing.rotation.x = Math.PI / 2;
@@ -235,9 +242,8 @@ export class EnemyRig {
     this.root.add(markRing);
 
     // 3D Shield Dome
-    const shieldMat = new THREE.MeshStandardMaterial({
-      color: "#88bed9", emissive: "#68a8c9", emissiveIntensity: 0.4,
-      transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false
+    const shieldMat = new THREE.MeshBasicMaterial({
+      color: "#84c4e2", transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false
     });
     const shield = new THREE.Mesh(new THREE.IcosahedronGeometry(1.1, 1), shieldMat);
     shield.position.y = 1.05;
