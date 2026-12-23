@@ -1,33 +1,158 @@
 import * as THREE from "three";
 
-// Sculpted Modular 3D Porcelain, Obsidian & Kintsugi Gold Vessel Rig
-// Physically rebuilds 6 Masks, 6 Weapons, 5 Cloaks, 4 Armors/Pauldrons, and 4 Gauntlets in real time!
+// Studio-Grade Modular 3D Porcelain, Obsidian & Kintsugi Gold Vessel Rig
+// Sculpted pleated LatheGeometry robes, smooth glazed porcelain masks, curved dome pauldrons,
+// articulated CapsuleGeometry limbs, beveled ExtrudeGeometry weapons, and flowing capes!
 
 function shadowMesh(geo, mat) {
   const m = new THREE.Mesh(geo, mat);
   m.castShadow = true;
-  m.receiveShadow = false;
+  m.receiveShadow = true;
   return m;
 }
 
-// Reusable sculpted flared tunic geometry (LatheGeometry creates smooth ceramic/cloth silhouettes)
-const TUNIC_POINTS = [
-  new THREE.Vector2(0.49, -0.44),
-  new THREE.Vector2(0.44, -0.22),
-  new THREE.Vector2(0.36, 0.04),
-  new THREE.Vector2(0.30, 0.30),
-  new THREE.Vector2(0.28, 0.42)
-];
-const SHARED_TUNIC_GEO = new THREE.LatheGeometry(TUNIC_POINTS, 12);
+// Build a fluted/pleated flowing robe skirt geometry (real vertical fabric folds!)
+function makePleatedSkirtGeo() {
+  const pts = [
+    new THREE.Vector2(0.56, -0.82),
+    new THREE.Vector2(0.50, -0.54),
+    new THREE.Vector2(0.41, -0.24),
+    new THREE.Vector2(0.32, 0.02),
+    new THREE.Vector2(0.28, 0.14)
+  ];
+  const geo = new THREE.LatheGeometry(pts, 28);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const r = Math.hypot(x, z);
+    if (r > 0.01) {
+      const ang = Math.atan2(z, x);
+      const drop = Math.max(0, (0.14 - y) / 0.96); // 0 at waist, 1 at hem
+      const pleat = Math.sin(ang * 9) * 0.045 * drop + Math.cos(ang * 5) * 0.022 * drop;
+      const scale = (r + pleat) / r;
+      pos.setX(i, x * scale);
+      pos.setZ(i, z * scale);
+      // Slight graceful slit opening in front center
+      if (z > 0.25 && Math.abs(x) < 0.16 && drop > 0.45) {
+        pos.setY(i, y + (drop - 0.45) * 0.26);
+      }
+    }
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
 
-const TORSO_POINTS = [
-  new THREE.Vector2(0.25, 0.0),
-  new THREE.Vector2(0.29, 0.22),
-  new THREE.Vector2(0.37, 0.56),
-  new THREE.Vector2(0.34, 0.72),
-  new THREE.Vector2(0.22, 0.76)
-];
-const SHARED_TORSO_GEO = new THREE.LatheGeometry(TORSO_POINTS, 12);
+// Sculpted anatomical cuirass / torso silhouette
+function makeTorsoGeo() {
+  const pts = [
+    new THREE.Vector2(0.24, 0.0),
+    new THREE.Vector2(0.27, 0.16),
+    new THREE.Vector2(0.35, 0.44),
+    new THREE.Vector2(0.38, 0.62),
+    new THREE.Vector2(0.33, 0.74),
+    new THREE.Vector2(0.18, 0.80)
+  ];
+  const geo = new THREE.LatheGeometry(pts, 20);
+  geo.scale(1.06, 1.0, 0.82); // Natural oval chest proportion
+  return geo;
+}
+
+// Sculpted hooded cowl profile (organic curved hood framing the porcelain mask — exact concept art silhouette!)
+function makeSculptedHoodGeo() {
+  const geo = new THREE.SphereGeometry(0.31, 18, 14);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    // Elongate gently back and slightly pointed at top rear
+    if (z < 0) z *= 1.28;
+    if (y > 0.12 && z < 0.05) {
+      y += (-z) * 0.34;
+      x *= 0.88;
+    }
+    if (y < -0.1) {
+      x *= 1.15;
+      z *= 1.12;
+    }
+    pos.setXYZ(i, x, y, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// Smooth tapered oval ceramic porcelain mask (tapered cheekbones & chin, smooth dome brow!)
+function makePorcelainMaskGeo() {
+  const geo = new THREE.SphereGeometry(0.22, 22, 18);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    x *= 0.82;
+    y *= 1.22;
+    z *= 0.66;
+    // Taper chin gently for graceful porcelain visage
+    if (y < 0) {
+      const chinT = Math.min(1, -y / 0.27);
+      x *= (1 - chinT * 0.34);
+      z *= (1 - chinT * 0.12);
+    }
+    pos.setXYZ(i, x, y, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// Sculpted curved dome shoulder pauldron (layered spherical shell — NOT boxy!)
+function makePauldronShellGeo() {
+  return new THREE.SphereGeometry(0.25, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.58);
+}
+
+// Beveled curved blade helper for Glaive / Daggers / Swords
+function makeCurvedBladeGeo(length = 0.9, width = 0.14, curve = 0.12) {
+  const sh = new THREE.Shape();
+  sh.moveTo(0, 0);
+  sh.quadraticCurveTo(width * 0.65, length * 0.38, curve, length);
+  sh.quadraticCurveTo(-width * 0.35, length * 0.55, -width * 0.32, 0);
+  sh.closePath();
+  const geo = new THREE.ExtrudeGeometry(sh, {
+    depth: 0.028,
+    bevelEnabled: true,
+    bevelThickness: 0.014,
+    bevelSize: 0.012,
+    bevelSegments: 2,
+    curveSegments: 14
+  });
+  geo.translate(0, 0, -0.014);
+  return geo;
+}
+
+// Beveled octagonal war-maul head (like concept art bruiser!)
+function makeMaulHeadGeo() {
+  const sh = new THREE.Shape();
+  const r = 0.25;
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+    const px = Math.cos(a) * r, py = Math.sin(a) * r;
+    if (i === 0) sh.moveTo(px, py); else sh.lineTo(px, py);
+  }
+  sh.closePath();
+  const geo = new THREE.ExtrudeGeometry(sh, {
+    depth: 0.58,
+    bevelEnabled: true,
+    bevelThickness: 0.065,
+    bevelSize: 0.045,
+    bevelSegments: 2
+  });
+  geo.translate(0, 0, -0.29);
+  return geo;
+}
+
+const SHARED_SKIRT_GEO = makePleatedSkirtGeo();
+const SHARED_TORSO_GEO = makeTorsoGeo();
+const SHARED_HOOD_GEO = makeSculptedHoodGeo();
+const SHARED_MASK_GEO = makePorcelainMaskGeo();
+const SHARED_PAULDRON_GEO = makePauldronShellGeo();
+const SHARED_MAUL_HEAD = makeMaulHeadGeo();
+const SHARED_DAGGER_BLADE = makeCurvedBladeGeo(0.76, 0.11, 0.08);
+const SHARED_GLAIVE_BLADE = makeCurvedBladeGeo(1.05, 0.18, 0.18);
 
 export class VesselRig {
   constructor(mats) {
@@ -36,18 +161,16 @@ export class VesselRig {
     this.bodyRoot = new THREE.Group();
     this.root.add(this.bodyRoot);
 
-    // Grounded contact shadow disc (always keeps hero grounded even if shadows are off)
     const blob = new THREE.Mesh(new THREE.PlaneGeometry(2.15, 2.15), mats.shadowBlob);
     blob.rotation.x = -Math.PI / 2;
-    blob.position.y = 0.02;
+    blob.position.y = 0.015;
     this.root.add(blob);
 
-    // Single fast invisible hitbox for instant non-recursive raycasting
     this.hitbox = new THREE.Mesh(
-      new THREE.BoxGeometry(1.42, 2.45, 1.42),
+      new THREE.BoxGeometry(1.42, 2.48, 1.42),
       new THREE.MeshBasicMaterial({ visible: false })
     );
-    this.hitbox.position.set(0, 1.22, 0);
+    this.hitbox.position.set(0, 1.24, 0);
     this.hitbox.userData.unitRef = { type: "hero", idx: 0 };
     this.root.add(this.hitbox);
 
@@ -58,7 +181,7 @@ export class VesselRig {
     this.shieldBubble = null;
     this.parts = {};
     this.accentMat = mats.makeAccent("#c86058", 0.24);
-    this.glowMat = mats.makeCrystal("#e8be6a");
+    this.glowMat = mats.makeCrystal("#f5d27a", 1.7);
     this.orbitShards = [];
     this.censerPivot = null;
     this.flailPivot = null;
@@ -77,140 +200,165 @@ export class VesselRig {
     this.haloRing = null;
 
     const { mask, weapon, cloak, armor, gauntlets } = loadout;
-    const build = mask?.build || "tall"; // heavy | agile | tall
+    const build = mask?.build || "tall";
     const accentHex = cloak?.accentColor || weapon?.accentHint || "#d4a656";
-    this.accentMat = this.mats.makeAccent(accentHex, 0.25);
-    this.glowMat = this.mats.makeCrystal(accentHex);
+    this.accentMat = this.mats.makeAccent(accentHex, 0.22);
+    this.glowMat = this.mats.makeCrystal(accentHex, 1.65);
 
-    const bw = build === "heavy" ? 1.22 : build === "agile" ? 0.92 : 1.02;
-    const bh = build === "heavy" ? 0.99 : build === "agile" ? 0.96 : 1.07;
+    const bw = build === "heavy" ? 1.20 : build === "agile" ? 0.93 : 1.02;
+    const bh = build === "heavy" ? 0.99 : build === "agile" ? 0.97 : 1.06;
 
-    // Hierarchy: pelvis -> legs + tunic + torso -> head / arms / cloak / armor
     const pelvis = new THREE.Group();
-    pelvis.position.set(0, 0.9 * bh, 0);
+    pelvis.position.set(0, 0.90 * bh, 0);
     this.bodyRoot.add(pelvis);
 
-    // Sculpted greaves, knee guards & obsidian boots
-    const legL = new THREE.Group(); legL.position.set(-0.21 * bw, 0, 0);
-    const legR = new THREE.Group(); legR.position.set(0.21 * bw, 0, 0);
-    const legGeo = new THREE.CylinderGeometry(0.115 * bw, 0.085 * bw, 0.86 * bh, 8);
-    const kneeGeo = new THREE.DodecahedronGeometry(0.105 * bw, 0);
-    const bootGeo = new THREE.BoxGeometry(0.21 * bw, 0.17, 0.35);
+    // Smooth sculpted legs (Capsule thighs + shins + rounded knee cops + armored greave boots)
+    const legL = new THREE.Group(); legL.position.set(-0.20 * bw, 0, 0);
+    const legR = new THREE.Group(); legR.position.set(0.20 * bw, 0, 0);
+    const thighGeo = new THREE.CapsuleGeometry(0.105 * bw, 0.30 * bh, 6, 12);
+    const shinGeo = new THREE.CapsuleGeometry(0.088 * bw, 0.32 * bh, 6, 12);
+    const kneeGeo = new THREE.SphereGeometry(0.105 * bw, 12, 10);
+    const bootGeo = new THREE.CapsuleGeometry(0.095 * bw, 0.16, 6, 10);
     [legL, legR].forEach(lg => {
-      const mLeg = shadowMesh(legGeo, this.mats.darkArmor); mLeg.position.y = -0.43 * bh;
-      const mKnee = shadowMesh(kneeGeo, this.mats.gold); mKnee.position.set(0, -0.36 * bh, 0.09 * bw); mKnee.scale.set(0.9, 1.05, 0.65);
-      const mBoot = shadowMesh(bootGeo, this.mats.obsidian); mBoot.position.set(0, -0.82 * bh, 0.05);
-      lg.add(mLeg, mKnee, mBoot);
+      const mThigh = shadowMesh(thighGeo, this.mats.darkArmor); mThigh.position.y = -0.22 * bh;
+      const mKnee = shadowMesh(kneeGeo, this.mats.gold); mKnee.position.set(0, -0.40 * bh, 0.065 * bw); mKnee.scale.set(0.9, 1.05, 0.65);
+      const mShin = shadowMesh(shinGeo, this.mats.darkArmor); mShin.position.y = -0.60 * bh;
+      const mBoot = shadowMesh(bootGeo, this.mats.obsidian);
+      mBoot.rotation.x = Math.PI / 2;
+      mBoot.scale.set(1.08, 1.0, 0.72);
+      mBoot.position.set(0, -0.82 * bh, 0.07);
+      lg.add(mThigh, mKnee, mShin, mBoot);
     });
     pelvis.add(legL, legR);
 
-    // Sculpted flared coat/tunic skirt + gold hem band
-    const skirt = shadowMesh(SHARED_TUNIC_GEO, this.mats.clothDark);
+    // Pleated Sculpted Ceremonial Robe Skirt + Fine Metallic Gold Hem Trim
+    const skirt = shadowMesh(SHARED_SKIRT_GEO, this.mats.clothDark);
     skirt.scale.set(bw, bh, bw);
-    skirt.position.y = -0.36 * bh;
     pelvis.add(skirt);
 
-    const skirtHem = shadowMesh(new THREE.TorusGeometry(0.49 * bw, 0.022, 6, 18), this.mats.gold);
+    const skirtHem = shadowMesh(new THREE.TorusGeometry(0.555 * bw, 0.018, 8, 28), this.mats.gold);
     skirtHem.rotation.x = Math.PI / 2;
-    skirtHem.position.y = -0.78 * bh;
+    skirtHem.position.y = -0.80 * bh;
     pelvis.add(skirtHem);
 
-    // Kintsugi gold belt + buckle + sculpted front accent tabard
-    const belt = shadowMesh(new THREE.CylinderGeometry(0.315 * bw, 0.325 * bw, 0.12, 10), this.mats.gold);
-    belt.position.y = 0.04;
+    // Sculpted Cinch Belt + Gold Medallion Buckle + Curved Flowing Front Tabard
+    const belt = shadowMesh(new THREE.TorusGeometry(0.29 * bw, 0.052, 8, 20), this.mats.gold);
+    belt.rotation.x = Math.PI / 2;
+    belt.scale.set(1.06, 0.85, 1.0);
+    belt.position.y = 0.05;
     pelvis.add(belt);
-    const buckle = shadowMesh(new THREE.OctahedronGeometry(0.085, 0), this.glowMat);
-    buckle.position.set(0, 0.04, 0.32 * bw);
-    buckle.scale.set(1.1, 1.25, 0.5);
+
+    const buckle = shadowMesh(new THREE.OctahedronGeometry(0.078, 0), this.glowMat);
+    buckle.position.set(0, 0.05, 0.29 * bw);
+    buckle.scale.set(1.05, 1.3, 0.45);
     pelvis.add(buckle);
 
-    const sash = shadowMesh(new THREE.BoxGeometry(0.19, 0.58 * bh, 0.04), this.accentMat);
-    sash.position.set(0, -0.28 * bh, 0.33 * bw);
-    sash.rotation.x = -0.15;
+    const sashGeo = new THREE.PlaneGeometry(0.22, 0.64 * bh, 4, 6);
+    const sp = sashGeo.attributes.position;
+    for (let i = 0; i < sp.count; i++) {
+      const sy = sp.getY(i), sx = sp.getX(i);
+      const d = (0.32 * bh - sy) / (0.64 * bh);
+      sp.setX(i, sx * (0.8 + d * 0.45));
+      sp.setZ(i, Math.sin(d * Math.PI * 0.8) * 0.09);
+    }
+    sashGeo.computeVertexNormals();
+    const sash = shadowMesh(sashGeo, this.accentMat);
+    sash.position.set(0, -0.30 * bh, 0.31 * bw);
+    sash.rotation.x = -0.14;
     pelvis.add(sash);
-    const sashTrim = shadowMesh(new THREE.BoxGeometry(0.21, 0.045, 0.048), this.mats.gold);
-    sashTrim.position.set(0, -0.54 * bh, 0.37 * bw);
-    pelvis.add(sashTrim);
 
-    // Sculpted Lathe Torso Cuirass + Gorget Collar
+    // Smooth Sculpted Torso Cuirass + Draped Collar Stole
     const torso = new THREE.Group();
     torso.position.set(0, 0.08, 0);
     pelvis.add(torso);
 
     const chest = shadowMesh(SHARED_TORSO_GEO, this.mats.darkArmor);
-    chest.scale.set(bw, bh, bw * 0.88);
+    chest.scale.set(bw, bh, bw);
     torso.add(chest);
 
-    const gorget = shadowMesh(new THREE.TorusGeometry(0.24 * bw, 0.045, 6, 14), this.mats.gold);
-    gorget.rotation.x = Math.PI / 2;
-    gorget.position.y = 0.72 * bh;
-    torso.add(gorget);
+    // Draped gold-trimmed stole / shawl around shoulders (matches concept art mage & lantern bearer!)
+    const stole = shadowMesh(new THREE.TorusGeometry(0.32 * bw, 0.068, 10, 22), this.mats.clothDark);
+    stole.rotation.x = Math.PI / 2 + 0.14;
+    stole.scale.set(1.08, 0.88, 1.0);
+    stole.position.y = 0.68 * bh;
+    const gorgetGold = shadowMesh(new THREE.TorusGeometry(0.26 * bw, 0.022, 8, 20), this.mats.gold);
+    gorgetGold.rotation.x = Math.PI / 2 + 0.1;
+    gorgetGold.position.y = 0.72 * bh;
+    torso.add(stole, gorgetGold);
 
-    // Kintsugi gold sternum inlay
-    const trim = shadowMesh(new THREE.BoxGeometry(0.075, 0.56 * bh, 0.065), this.mats.gold);
-    trim.position.set(0, 0.38 * bh, 0.305 * bw);
-    torso.add(trim);
-    const chestGem = shadowMesh(new THREE.OctahedronGeometry(0.07, 0), this.glowMat);
-    chestGem.position.set(0, 0.50 * bh, 0.34 * bw);
-    chestGem.scale.set(0.85, 1.25, 0.5);
-    torso.add(chestGem);
+    // Sculpted gold kintsugi sternum filigree
+    const sternum = shadowMesh(new THREE.CapsuleGeometry(0.022, 0.44 * bh, 4, 8), this.mats.gold);
+    sternum.position.set(0, 0.39 * bh, 0.305 * bw);
+    const chestGem = shadowMesh(new THREE.OctahedronGeometry(0.064, 0), this.glowMat);
+    chestGem.position.set(0, 0.51 * bh, 0.33 * bw);
+    chestGem.scale.set(0.85, 1.35, 0.45);
+    torso.add(sternum, chestGem);
 
-    // Head + Swappable Sculpted Porcelain Mask (6 styles!)
+    // Head + Sculpted Clearcoat Glazed Porcelain Mask (6 styles!)
     const head = new THREE.Group();
-    head.position.set(0, 0.86 * bh, 0.02);
+    head.position.set(0, 0.88 * bh, 0.02);
     torso.add(head);
     this._buildMask(head, mask?.maskStyle || "horned", bw);
 
-    // Cloak (5 styles!)
+    // Flowing Multi-Segment Sculpted Cloak (5 styles!)
     const cloakPivot = new THREE.Group();
-    cloakPivot.position.set(0, 0.70 * bh, -0.22 * bw);
+    cloakPivot.position.set(0, 0.71 * bh, -0.21 * bw);
     torso.add(cloakPivot);
     this._buildCloak(cloakPivot, cloak?.cloakStyle || "heavy", bw, bh);
 
-    // Articulated Arms with Sculpted Forearm Bracers
-    const armL = new THREE.Group(); armL.position.set(-0.45 * bw, 0.65 * bh, 0);
-    const armR = new THREE.Group(); armR.position.set(0.45 * bw, 0.65 * bh, 0);
+    // Smooth Articulated Arms (Upper Arm + Elbow + Flared Sleeve/Bracer + Sculpted Hand)
+    const armL = new THREE.Group(); armL.position.set(-0.44 * bw, 0.65 * bh, 0);
+    const armR = new THREE.Group(); armR.position.set(0.44 * bw, 0.65 * bh, 0);
     torso.add(armL, armR);
 
-    const upperArmGeo = new THREE.CylinderGeometry(0.11 * bw, 0.088 * bw, 0.68 * bh, 8);
-    const capGeo = new THREE.SphereGeometry(0.15 * bw, 8, 7);
-    const cuffTrimGeo = new THREE.TorusGeometry(0.095 * bw, 0.018, 6, 12);
-    [armL, armR].forEach(arm => {
-      const uArm = shadowMesh(upperArmGeo, this.mats.darkArmor); uArm.position.y = -0.32 * bh;
+    const upperArmGeo = new THREE.CapsuleGeometry(0.095 * bw, 0.24 * bh, 6, 12);
+    const foreArmGeo = new THREE.CylinderGeometry(0.088 * bw, 0.115 * bw, 0.32 * bh, 12);
+    const capGeo = new THREE.SphereGeometry(0.155 * bw, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.62);
+    const cuffTrimGeo = new THREE.TorusGeometry(0.112 * bw, 0.018, 8, 16);
+    [armL, armR].forEach((arm, idx) => {
+      const side = idx === 0 ? -1 : 1;
+      const uArm = shadowMesh(upperArmGeo, this.mats.darkArmor); uArm.position.y = -0.18 * bh;
+      const fArm = shadowMesh(foreArmGeo, this.mats.clothDark); fArm.position.set(0, -0.46 * bh, 0.03);
       const cap = shadowMesh(capGeo, this.mats.obsidian);
+      cap.position.set(side * 0.03, 0.02, 0);
+      cap.rotation.z = -side * 0.35;
+      const capRim = shadowMesh(new THREE.TorusGeometry(0.145 * bw, 0.016, 6, 16), this.mats.gold);
+      capRim.rotation.x = Math.PI / 2;
+      capRim.rotation.y = side * 0.35;
+      capRim.position.set(side * 0.04, -0.02, 0);
       const cuffTrim = shadowMesh(cuffTrimGeo, this.mats.gold);
       cuffTrim.rotation.x = Math.PI / 2;
-      cuffTrim.position.y = -0.52 * bh;
-      arm.add(uArm, cap, cuffTrim);
+      cuffTrim.position.set(0, -0.60 * bh, 0.03);
+      arm.add(uArm, fArm, cap, capRim, cuffTrim);
     });
 
-    const handL = new THREE.Group(); handL.position.set(0, -0.66 * bh, 0.04);
-    const handR = new THREE.Group(); handR.position.set(0, -0.66 * bh, 0.04);
+    const handL = new THREE.Group(); handL.position.set(0, -0.66 * bh, 0.05);
+    const handR = new THREE.Group(); handR.position.set(0, -0.66 * bh, 0.05);
     armL.add(handL); armR.add(handR);
 
-    const fistGeo = new THREE.DodecahedronGeometry(0.098, 0);
+    const fistGeo = new THREE.SphereGeometry(0.088, 10, 8);
     handL.add(shadowMesh(fistGeo, this.mats.obsidian));
     handR.add(shadowMesh(fistGeo, this.mats.obsidian));
 
-    // Weapon (6 styles!)
+    // Sculpted Beveled Weapon (6 styles!)
     const weaponTip = new THREE.Object3D();
     this._buildWeapon(handR, handL, torso, weapon?.weaponStyle || "maul", weaponTip);
 
-    // Optional Climb Aspect 4: ARMOR / PAULDRONS!
+    // Optional Climb Aspect 4: LAYERED CURVED DOME ARMOR PAULDRONS!
     if (armor) this._buildArmor(torso, armL, armR, armor.armorStyle, bw, bh);
 
-    // Optional Climb Aspect 5: GAUNTLETS!
+    // Optional Climb Aspect 5: GLOWING SCULPTED GAUNTLETS!
     if (gauntlets) this._buildGauntlets(handL, handR, torso, gauntlets.gauntletStyle);
 
     // Translucent Protective Shield Dome
     const shieldMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color("#84c4e2"),
+      color: new THREE.Color("#88cae6"),
       transparent: true,
-      opacity: 0.2,
+      opacity: 0.16,
       side: THREE.DoubleSide,
       depthWrite: false
     });
-    this.shieldBubble = new THREE.Mesh(new THREE.IcosahedronGeometry(1.22, 1), shieldMat);
+    this.shieldBubble = new THREE.Mesh(new THREE.SphereGeometry(1.24, 20, 14), shieldMat);
     this.shieldBubble.position.set(0, 1.18, 0);
     this.shieldBubble.visible = false;
     this.bodyRoot.add(this.shieldBubble);
@@ -220,152 +368,143 @@ export class VesselRig {
   }
 
   _buildMask(head, style, bw) {
-    const cowl = shadowMesh(new THREE.SphereGeometry(0.255, 12, 10), this.mats.clothDark);
-    head.add(cowl);
+    // Organic curved hood / inner skull cowl framing the smooth ceramic face
+    const hood = shadowMesh(SHARED_HOOD_GEO, style === "horned" ? this.mats.obsidian : this.mats.clothDark);
+    hood.position.set(0, 0.04, -0.04);
+    head.add(hood);
+
+    const hoodRim = shadowMesh(new THREE.TorusGeometry(0.245, 0.018, 8, 22), this.mats.gold);
+    hoodRim.position.set(0, 0.01, 0.12);
+    hoodRim.scale.set(0.88, 1.12, 1);
+    head.add(hoodRim);
 
     if (style === "horned") {
-      // Sculpted Heavy Porcelain War-Mask + Curved Segmented Gold-Tipped Horns
-      const face = shadowMesh(new THREE.SphereGeometry(0.23, 12, 10), this.mats.porcelain);
-      face.scale.set(0.95, 1.08, 0.72);
+      const face = shadowMesh(SHARED_MASK_GEO, this.mats.porcelain);
+      face.scale.set(1.06, 0.98, 1.05);
       face.position.set(0, -0.01, 0.14);
       head.add(face);
-      const brow = shadowMesh(new THREE.BoxGeometry(0.34, 0.08, 0.14), this.mats.porcelain);
-      brow.position.set(0, 0.11, 0.20);
-      head.add(brow);
-      const jaw = shadowMesh(new THREE.ConeGeometry(0.18, 0.19, 4), this.mats.porcelain);
-      jaw.rotation.x = Math.PI; jaw.rotation.y = Math.PI / 4;
-      jaw.position.set(0, -0.22, 0.17);
-      head.add(jaw);
+      // Graceful curved sweeping gold-tipped horns (TubeGeometry curves!)
       [-1, 1].forEach(side => {
-        const hBase = shadowMesh(new THREE.CylinderGeometry(0.055, 0.075, 0.22, 6), this.mats.obsidian);
-        hBase.position.set(side * 0.20, 0.17, 0.06);
-        hBase.rotation.z = -side * 0.52;
-        const hTip = shadowMesh(new THREE.ConeGeometry(0.056, 0.34, 6), this.mats.gold);
-        hTip.position.set(side * 0.31, 0.35, 0.10);
-        hTip.rotation.z = -side * 0.22;
-        hTip.rotation.x = 0.24;
-        head.add(hBase, hTip);
+        const curve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(side * 0.18, 0.14, 0.04),
+          new THREE.Vector3(side * 0.34, 0.24, -0.02),
+          new THREE.Vector3(side * 0.38, 0.44, 0.06),
+          new THREE.Vector3(side * 0.28, 0.56, 0.14)
+        ]);
+        const horn = shadowMesh(new THREE.TubeGeometry(curve, 12, 0.042, 8, false), this.mats.obsidian);
+        const tip = shadowMesh(new THREE.ConeGeometry(0.044, 0.18, 8), this.mats.gold);
+        tip.position.set(side * 0.26, 0.60, 0.16);
+        tip.rotation.z = side * 0.42;
+        tip.rotation.x = 0.35;
+        head.add(horn, tip);
       });
     } else if (style === "halo") {
-      // Sleek Porcelain Mask + Rotating Dual-Arc Kintsugi Solar Halo
-      const face = shadowMesh(new THREE.SphereGeometry(0.215, 14, 12), this.mats.porcelain);
-      face.scale.set(0.84, 1.18, 0.66);
-      face.position.set(0, 0, 0.14);
+      const face = shadowMesh(SHARED_MASK_GEO, this.mats.porcelain);
+      face.position.set(0, -0.01, 0.14);
       head.add(face);
+      // Concept-art luminous floating diamond crystal halo behind the hood!
       const haloGrp = new THREE.Group();
-      haloGrp.position.set(0, 0.14, -0.15);
-      const halo = shadowMesh(new THREE.TorusGeometry(0.45, 0.028, 8, 32, Math.PI * 1.55), this.mats.goldGlow);
-      halo.rotation.z = -Math.PI * 0.27;
-      const innerHalo = shadowMesh(new THREE.TorusGeometry(0.36, 0.015, 6, 24), this.mats.gold);
-      haloGrp.add(halo, innerHalo);
-      for (let i = 0; i < 3; i++) {
-        const a = (i - 1) * 0.72 + Math.PI / 2;
-        const gem = shadowMesh(new THREE.OctahedronGeometry(0.058, 0), this.glowMat);
-        gem.position.set(Math.cos(a) * 0.56, Math.sin(a) * 0.56, 0);
-        haloGrp.add(gem);
+      haloGrp.position.set(0, 0.12, -0.18);
+      const ring = shadowMesh(new THREE.TorusGeometry(0.48, 0.018, 8, 36, Math.PI * 1.45), this.mats.gold);
+      ring.rotation.z = -Math.PI * 0.22;
+      haloGrp.add(ring);
+      for (let i = 0; i < 5; i++) {
+        const a = (i - 2) * 0.52 + Math.PI / 2;
+        const shard = shadowMesh(new THREE.OctahedronGeometry(i === 2 ? 0.095 : 0.072, 0), this.mats.goldGlow);
+        shard.scale.set(0.62, 1.55, 0.45);
+        shard.position.set(Math.cos(a) * 0.58, Math.sin(a) * 0.58, 0);
+        shard.rotation.z = a - Math.PI / 2;
+        haloGrp.add(shard);
       }
       head.add(haloGrp);
       this.haloRing = haloGrp;
     } else if (style === "weeping") {
-      // Deep Hooded Cowl + Serene Porcelain Mask + Gilded Tear-Lines
-      const hood = shadowMesh(new THREE.ConeGeometry(0.39, 0.60, 10), this.mats.clothDark);
-      hood.position.set(0, 0.13, -0.05);
-      hood.rotation.x = -0.22;
-      head.add(hood);
-      const hoodTrim = shadowMesh(new THREE.TorusGeometry(0.25, 0.022, 6, 16, Math.PI * 1.2), this.mats.gold);
-      hoodTrim.position.set(0, 0.04, 0.11);
-      hoodTrim.rotation.z = -Math.PI * 0.1;
-      head.add(hoodTrim);
-      const face = shadowMesh(new THREE.SphereGeometry(0.205, 14, 12), this.mats.porcelain);
-      face.scale.set(0.82, 1.18, 0.64);
-      face.position.set(0, -0.02, 0.15);
+      const face = shadowMesh(SHARED_MASK_GEO, this.mats.porcelain);
+      face.position.set(0, -0.01, 0.14);
       head.add(face);
       [-1, 1].forEach(side => {
-        const tear = shadowMesh(new THREE.BoxGeometry(0.02, 0.18, 0.022), this.mats.goldGlow);
-        tear.position.set(side * 0.07, -0.09, 0.27);
+        const tear = shadowMesh(new THREE.CapsuleGeometry(0.011, 0.15, 4, 8), this.mats.goldGlow);
+        tear.position.set(side * 0.068, -0.08, 0.265);
         head.add(tear);
       });
     } else if (style === "crowned") {
-      // Sovereign Visage — Regal Porcelain Face + 5-Point Kintsugi Crown + Forehead Jewel
-      const face = shadowMesh(new THREE.SphereGeometry(0.22, 14, 12), this.mats.porcelain);
-      face.scale.set(0.88, 1.15, 0.68);
-      face.position.set(0, -0.01, 0.15);
+      const face = shadowMesh(SHARED_MASK_GEO, this.mats.porcelain);
+      face.position.set(0, -0.01, 0.14);
       head.add(face);
-      const crownBand = shadowMesh(new THREE.CylinderGeometry(0.24, 0.22, 0.10, 10), this.mats.gold);
-      crownBand.position.set(0, 0.22, 0.04);
-      head.add(crownBand);
+      const band = shadowMesh(new THREE.TorusGeometry(0.22, 0.032, 8, 20), this.mats.gold);
+      band.rotation.x = Math.PI / 2;
+      band.position.set(0, 0.24, 0.04);
+      head.add(band);
       for (let i = -2; i <= 2; i++) {
         const ang = i * 0.44;
-        const h = 0.28 - Math.abs(i) * 0.055;
-        const spire = shadowMesh(new THREE.ConeGeometry(0.042, h, 4), i === 0 ? this.mats.goldGlow : this.mats.gold);
-        spire.position.set(Math.sin(ang) * 0.23, 0.26 + h / 2, 0.04 + Math.cos(ang) * 0.22);
-        spire.rotation.z = -ang * 0.3;
+        const h = 0.30 - Math.abs(i) * 0.055;
+        const spire = shadowMesh(new THREE.ConeGeometry(0.036, h, 6), i === 0 ? this.mats.goldGlow : this.mats.gold);
+        spire.position.set(Math.sin(ang) * 0.22, 0.26 + h / 2, 0.04 + Math.cos(ang) * 0.21);
+        spire.rotation.z = -ang * 0.28;
         head.add(spire);
       }
-      const thirdEye = shadowMesh(new THREE.OctahedronGeometry(0.048, 0), this.glowMat);
-      thirdEye.position.set(0, 0.14, 0.28);
-      head.add(thirdEye);
+      const gem = shadowMesh(new THREE.OctahedronGeometry(0.046, 0), this.glowMat);
+      gem.position.set(0, 0.14, 0.275);
+      head.add(gem);
     } else if (style === "split") {
-      // Twin-Face Mask — Half White Porcelain / Half Glossy Obsidian split by Glowing Kintsugi Seam!
-      const leftHalf = shadowMesh(new THREE.SphereGeometry(0.215, 12, 10, 0, Math.PI), this.mats.porcelain);
-      leftHalf.scale.set(0.86, 1.15, 0.68);
+      const leftHalf = shadowMesh(new THREE.SphereGeometry(0.215, 18, 14, 0, Math.PI), this.mats.porcelain);
+      leftHalf.scale.set(0.84, 1.18, 0.68);
       leftHalf.rotation.y = Math.PI / 2;
-      leftHalf.position.set(0, 0, 0.15);
-      const rightHalf = shadowMesh(new THREE.SphereGeometry(0.215, 12, 10, Math.PI, Math.PI), this.mats.obsidian);
-      rightHalf.scale.set(0.86, 1.15, 0.68);
+      leftHalf.position.set(0, -0.01, 0.14);
+      const rightHalf = shadowMesh(new THREE.SphereGeometry(0.215, 18, 14, Math.PI, Math.PI), this.mats.obsidian);
+      rightHalf.scale.set(0.84, 1.18, 0.68);
       rightHalf.rotation.y = Math.PI / 2;
-      rightHalf.position.set(0, 0, 0.15);
-      const seam = shadowMesh(new THREE.BoxGeometry(0.024, 0.44, 0.05), this.mats.goldGlow);
-      seam.position.set(0, 0.0, 0.27);
-      seam.rotation.z = 0.06;
-      const crest = shadowMesh(new THREE.ConeGeometry(0.06, 0.28, 4), this.mats.gold);
-      crest.position.set(0, 0.30, 0.12);
-      head.add(leftHalf, rightHalf, seam, crest);
+      rightHalf.position.set(0, -0.01, 0.14);
+      const seam = shadowMesh(new THREE.CapsuleGeometry(0.014, 0.42, 4, 8), this.mats.goldGlow);
+      seam.position.set(0, 0, 0.268);
+      seam.rotation.z = 0.05;
+      head.add(leftHalf, rightHalf, seam);
     } else {
-      // Beaked Plague-Mask (sharp porcelain raven-beak + obsidian cowl + gold crest)
-      const hood = shadowMesh(new THREE.SphereGeometry(0.28, 12, 10), this.mats.obsidian);
-      hood.scale.set(1, 1.06, 1.14);
-      head.add(hood);
-      const face = shadowMesh(new THREE.SphereGeometry(0.205, 12, 10), this.mats.porcelain);
-      face.scale.set(0.86, 1.06, 0.72);
-      face.position.set(0, -0.01, 0.15);
+      // Sculpted Porcelain Raven Beak-Mask
+      const face = shadowMesh(SHARED_MASK_GEO, this.mats.porcelain);
+      face.position.set(0, -0.01, 0.14);
       head.add(face);
-      const beak = shadowMesh(new THREE.ConeGeometry(0.098, 0.40, 5), this.mats.porcelain);
-      beak.rotation.x = Math.PI / 2 + 0.24;
-      beak.position.set(0, -0.07, 0.36);
-      head.add(beak);
-      const ridge = shadowMesh(new THREE.BoxGeometry(0.025, 0.025, 0.36), this.mats.gold);
-      ridge.position.set(0, -0.01, 0.33);
-      ridge.rotation.x = 0.24;
-      head.add(ridge);
+      const beakCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0.02, 0.24),
+        new THREE.Vector3(0, -0.04, 0.40),
+        new THREE.Vector3(0, -0.14, 0.50)
+      ]);
+      const beak = shadowMesh(new THREE.TubeGeometry(beakCurve, 10, 0.058, 8, false), this.mats.porcelain);
+      const beakTip = shadowMesh(new THREE.ConeGeometry(0.058, 0.14, 8), this.mats.gold);
+      beakTip.position.set(0, -0.18, 0.53);
+      beakTip.rotation.x = Math.PI * 0.62;
+      head.add(beak, beakTip);
     }
 
-    // Recessed porcelain eye hollows + focused glowing pinpoint on arcane/agile masks
+    // Recessed vertical almond eye hollows (signature Porcelain Mask look from concept art!)
     [-1, 1].forEach(side => {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 6), this.mats.porcelainEye);
-      eye.scale.set(1.28, 0.72, 0.6);
-      eye.position.set(side * 0.078, 0.03, 0.27);
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.034, 10, 8), this.mats.porcelainEye);
+      eye.scale.set(0.95, 1.38, 0.55);
+      eye.rotation.z = side * 0.14;
+      eye.position.set(side * 0.068, 0.03, 0.265);
       head.add(eye);
       if (style === "halo" || style === "beak" || style === "crowned" || (style === "split" && side > 0)) {
-        const spark = new THREE.Mesh(new THREE.SphereGeometry(0.018, 6, 6), this.glowMat);
-        spark.position.set(side * 0.078, 0.03, 0.29);
+        const spark = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 6), this.glowMat);
+        spark.position.set(side * 0.068, 0.03, 0.282);
         head.add(spark);
       }
     });
   }
 
   _buildCloak(pivot, style, bw, bh) {
-    const capeW = style === "heavy" ? 0.96 * bw : 0.80 * bw;
-    const capeH = style === "tattered" ? 1.40 * bh : 1.50 * bh;
-    const cape = shadowMesh(new THREE.PlaneGeometry(capeW, capeH, 6, 5), this.mats.clothDark);
+    // High-resolution billowing draped cape with organic cloth pleats & flared lower hem
+    const capeW = style === "heavy" ? 0.96 * bw : 0.82 * bw;
+    const capeH = style === "tattered" ? 1.44 * bh : 1.54 * bh;
+    const cape = shadowMesh(new THREE.PlaneGeometry(capeW, capeH, 12, 10), this.mats.clothDark);
     const pos = cape.geometry.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i), y = pos.getY(i);
       const normY = (capeH / 2 - y) / capeH;
-      pos.setX(i, x * (0.72 + normY * 0.58));
-      let zOff = -normY * 0.35 - Math.abs(x) * 0.16;
-      if (style === "tattered" && normY > 0.78) {
-        pos.setY(i, y + Math.sin(x * 14) * 0.14);
+      const pleat = Math.sin(x * 13) * 0.055 * normY;
+      pos.setX(i, x * (0.70 + normY * 0.62));
+      let zOff = -normY * 0.36 - Math.abs(x) * 0.18 + pleat;
+      if (style === "tattered" && normY > 0.72) {
+        pos.setY(i, y + Math.sin(x * 16) * 0.15 * (normY - 0.72) * 3.5);
       }
       pos.setZ(i, zOff);
     }
@@ -373,27 +512,25 @@ export class VesselRig {
     cape.position.y = -capeH / 2;
     pivot.add(cape);
 
-    // Colored inner lining strips & sculpted mantle collar
+    // Sculpted Draped Collar & Gold Filigree Edging
     const collar = shadowMesh(
-      new THREE.TorusGeometry(0.33 * bw, style === "collared" ? 0.085 : 0.058, 7, 14, Math.PI * 1.28),
+      new THREE.TorusGeometry(0.35 * bw, style === "collared" ? 0.08 : 0.055, 10, 22, Math.PI * 1.35),
       this.accentMat
     );
-    collar.rotation.x = Math.PI / 2 - 0.3;
-    collar.rotation.z = -Math.PI * 0.14;
+    collar.rotation.x = Math.PI / 2 - 0.28;
+    collar.rotation.z = -Math.PI * 0.17;
     collar.position.set(0, 0.04, 0.16);
     pivot.add(collar);
 
-    const hemTrim = shadowMesh(new THREE.BoxGeometry(capeW * 1.18, 0.065, 0.032), this.accentMat);
-    hemTrim.position.set(0, -capeH + 0.05, -0.35);
+    const hemTrim = shadowMesh(new THREE.TorusGeometry(capeW * 0.56, 0.022, 6, 18, Math.PI * 0.72), this.accentMat);
+    hemTrim.rotation.x = Math.PI / 2;
+    hemTrim.rotation.z = -Math.PI * 0.86;
+    hemTrim.position.set(0, -capeH + 0.06, -0.08);
     pivot.add(hemTrim);
 
-    const goldLine = shadowMesh(new THREE.BoxGeometry(capeW * 1.12, 0.025, 0.038), this.mats.gold);
-    goldLine.position.set(0, -capeH + 0.11, -0.34);
-    pivot.add(goldLine);
-
     if (style === "censer") {
-      // Vigil Censer-Mantle: Swinging golden lantern on a curved bracket!
-      const arm = shadowMesh(new THREE.CylinderGeometry(0.022, 0.022, 0.64, 6), this.mats.gold);
+      // Concept-art Swinging Ornate Gold Lantern on a Chain!
+      const arm = shadowMesh(new THREE.CapsuleGeometry(0.018, 0.56, 4, 8), this.mats.gold);
       arm.position.set(-0.48 * bw, 0.24, 0.18);
       arm.rotation.z = 0.55;
       pivot.add(arm);
@@ -402,34 +539,46 @@ export class VesselRig {
       this.censerPivot.position.set(-0.66 * bw, 0.46, 0.18);
       pivot.add(this.censerPivot);
 
-      const chain = shadowMesh(new THREE.CylinderGeometry(0.012, 0.012, 0.48, 5), this.mats.gold);
-      chain.position.y = -0.24;
-      const cage = shadowMesh(new THREE.OctahedronGeometry(0.145, 0), this.mats.goldGlow);
-      cage.position.y = -0.54;
-      const ring = shadowMesh(new THREE.TorusGeometry(0.16, 0.02, 6, 14), this.mats.gold);
-      ring.position.y = -0.54;
-      this.censerPivot.add(chain, cage, ring);
+      for (let c = 0; c < 4; c++) {
+        const link = shadowMesh(new THREE.TorusGeometry(0.028, 0.008, 6, 10), this.mats.gold);
+        link.position.y = -0.08 - c * 0.11;
+        link.rotation.y = (c % 2) * Math.PI / 2;
+        this.censerPivot.add(link);
+      }
+      const lanternCore = shadowMesh(new THREE.OctahedronGeometry(0.12, 1), this.mats.goldGlow);
+      lanternCore.scale.set(0.85, 1.25, 0.85);
+      lanternCore.position.y = -0.58;
+      const capTop = shadowMesh(new THREE.ConeGeometry(0.15, 0.14, 6), this.mats.gold);
+      capTop.position.y = -0.44;
+      const capBot = shadowMesh(new THREE.ConeGeometry(0.13, 0.12, 6), this.mats.gold);
+      capBot.rotation.x = Math.PI;
+      capBot.position.y = -0.72;
+      const cageRing = shadowMesh(new THREE.TorusGeometry(0.155, 0.015, 6, 16), this.mats.gold);
+      cageRing.rotation.x = Math.PI / 2;
+      cageRing.position.y = -0.58;
+      this.censerPivot.add(lanternCore, capTop, capBot, cageRing);
     }
 
     if (style === "collared") {
-      // Rime Shroud: Tall crystalline collar fins!
       [-1, 1].forEach(side => {
-        const fin = shadowMesh(new THREE.ConeGeometry(0.09, 0.48, 4), this.accentMat);
-        fin.position.set(side * 0.34 * bw, 0.20, 0.06);
-        fin.rotation.z = -side * 0.38;
+        const fin = shadowMesh(new THREE.ConeGeometry(0.085, 0.50, 6), this.accentMat);
+        fin.scale.set(0.5, 1, 1.3);
+        fin.position.set(side * 0.34 * bw, 0.22, 0.04);
+        fin.rotation.z = -side * 0.36;
         fin.rotation.x = -0.22;
         pivot.add(fin);
       });
     }
 
     if (style === "mantle_wings") {
-      // Tempest Shawl: Twin swept obsidian & gold-ribbed wing-fins + glowing storm pinions!
       [-1, 1].forEach(side => {
         for (let r = 0; r < 3; r++) {
-          const rib = shadowMesh(new THREE.BoxGeometry(0.045, 0.66 - r * 0.11, 0.04), r === 0 ? this.mats.goldGlow : this.accentMat);
-          rib.position.set(side * (0.42 + r * 0.14) * bw, 0.18 - r * 0.15, -0.14 - r * 0.05);
-          rib.rotation.z = -side * (0.82 + r * 0.24);
-          rib.rotation.y = side * 0.28;
+          const curve = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(side * 0.25 * bw, 0.04 - r * 0.08, -0.05),
+            new THREE.Vector3(side * (0.58 + r * 0.14) * bw, 0.26 - r * 0.14, -0.18),
+            new THREE.Vector3(side * (0.88 + r * 0.12) * bw, 0.44 - r * 0.22, -0.28)
+          ]);
+          const rib = shadowMesh(new THREE.TubeGeometry(curve, 10, 0.022 - r * 0.003, 6, false), r === 0 ? this.mats.goldGlow : this.accentMat);
           pivot.add(rib);
         }
       });
@@ -438,41 +587,42 @@ export class VesselRig {
 
   _buildWeapon(handR, handL, torso, style, weaponTip) {
     if (style === "maul") {
-      // Monolithic Flanged Basalt & Kintsugi Gold War-Maul
+      // Concept-art Beveled Octagonal Basalt & Gold War-Maul
       const g = new THREE.Group();
       g.rotation.x = Math.PI / 2 - 0.35;
-      const shaft = shadowMesh(new THREE.CylinderGeometry(0.044, 0.05, 2.0, 8), this.mats.darkArmor);
-      shaft.position.y = 0.44;
-      const pommel = shadowMesh(new THREE.ConeGeometry(0.07, 0.2, 6), this.mats.gold);
+      const shaft = shadowMesh(new THREE.CylinderGeometry(0.040, 0.046, 2.05, 12), this.mats.darkArmor);
+      shaft.position.y = 0.45;
+      const pommel = shadowMesh(new THREE.ConeGeometry(0.072, 0.20, 8), this.mats.gold);
       pommel.rotation.x = Math.PI;
-      pommel.position.y = -0.60;
-      const head = shadowMesh(new THREE.BoxGeometry(0.48, 0.46, 0.72), this.mats.obsidian);
-      head.position.y = 1.42;
-      const band1 = shadowMesh(new THREE.BoxGeometry(0.51, 0.095, 0.75), this.mats.gold);
-      band1.position.y = 1.42;
-      const band2 = shadowMesh(new THREE.BoxGeometry(0.51, 0.48, 0.095), this.mats.goldGlow);
-      band2.position.y = 1.42;
-      const capF = shadowMesh(new THREE.ConeGeometry(0.24, 0.18, 4), this.mats.gold);
-      capF.rotation.x = Math.PI / 2; capF.rotation.y = Math.PI / 4;
-      capF.position.set(0, 1.42, 0.44);
-      g.add(shaft, pommel, head, band1, band2, capF);
-      weaponTip.position.set(0, 1.5, 0);
+      pommel.position.y = -0.64;
+      const head = shadowMesh(SHARED_MAUL_HEAD, this.mats.obsidian);
+      head.position.y = 1.46;
+      const bandL = shadowMesh(new THREE.TorusGeometry(0.265, 0.025, 8, 8), this.mats.gold);
+      bandL.position.set(0, 1.46, 0.18);
+      bandL.rotation.z = Math.PI / 8;
+      const bandR = bandL.clone();
+      bandR.position.z = -0.18;
+      const centerRing = shadowMesh(new THREE.TorusGeometry(0.275, 0.024, 8, 8), this.mats.goldGlow);
+      centerRing.position.set(0, 1.46, 0);
+      centerRing.rotation.z = Math.PI / 8;
+      g.add(shaft, pommel, head, bandL, bandR, centerRing);
+      weaponTip.position.set(0, 1.52, 0);
       g.add(weaponTip);
       handR.add(g);
     } else if (style === "daggers") {
-      // Twin Curved Obsidian & Venom-Jade Daggers in BOTH hands
-      const poisonMat = this.mats.makeCrystal("#59b88a");
+      const poisonMat = this.mats.makeCrystal("#64d69e", 1.55);
       const makeDagger = (flip) => {
         const d = new THREE.Group();
         d.rotation.x = Math.PI / 2 - 0.15;
-        const hilt = shadowMesh(new THREE.CylinderGeometry(0.028, 0.032, 0.25, 6), this.mats.gold);
-        const guard = shadowMesh(new THREE.BoxGeometry(0.22, 0.038, 0.055), this.mats.gold);
-        guard.position.y = 0.12;
-        const blade = shadowMesh(new THREE.ConeGeometry(0.072, 0.84, 4), this.mats.obsidian);
-        blade.scale.set(0.45, 1, 1.4);
-        blade.position.y = 0.55;
-        const edge = shadowMesh(new THREE.BoxGeometry(0.02, 0.68, 0.042), poisonMat);
-        edge.position.set(0, 0.50, flip * 0.048);
+        const hilt = shadowMesh(new THREE.CylinderGeometry(0.026, 0.030, 0.26, 10), this.mats.gold);
+        const guard = shadowMesh(new THREE.TorusGeometry(0.09, 0.018, 6, 12, Math.PI), this.mats.gold);
+        guard.position.y = 0.13;
+        guard.rotation.z = Math.PI;
+        const blade = shadowMesh(SHARED_DAGGER_BLADE, this.mats.obsidian);
+        blade.position.y = 0.12;
+        blade.scale.x = flip;
+        const edge = shadowMesh(new THREE.CapsuleGeometry(0.012, 0.56, 4, 6), poisonMat);
+        edge.position.set(flip * 0.04, 0.45, 0);
         d.add(hilt, guard, blade, edge);
         return d;
       };
@@ -482,57 +632,52 @@ export class VesselRig {
       handR.add(dR);
       handL.add(makeDagger(-1));
     } else if (style === "rod") {
-      // Gold-Coiled Lightning Conductor Rod + Orbiting Pale-Opal Arc Shards
-      const arcMat = this.mats.makeCrystal("#80dff2");
+      const arcMat = this.mats.makeCrystal("#8ae8ff", 1.75);
       const g = new THREE.Group();
       g.rotation.x = Math.PI / 2 - 0.72;
-      const shaft = shadowMesh(new THREE.CylinderGeometry(0.034, 0.042, 1.9, 8), this.mats.obsidian);
+      const shaft = shadowMesh(new THREE.CylinderGeometry(0.032, 0.040, 1.92, 12), this.mats.obsidian);
       shaft.position.y = 0.36;
       g.add(shaft);
       for (let i = 0; i < 3; i++) {
-        const coil = shadowMesh(new THREE.TorusGeometry(0.10 + i * 0.022, 0.02, 6, 16), this.mats.gold);
+        const coil = shadowMesh(new THREE.TorusGeometry(0.095 + i * 0.025, 0.018, 8, 20), this.mats.gold);
         coil.rotation.x = Math.PI / 2;
         coil.position.y = 0.92 + i * 0.19;
         g.add(coil);
       }
-      const orb = shadowMesh(new THREE.OctahedronGeometry(0.175, 0), arcMat);
-      orb.position.y = 1.48;
+      const orb = shadowMesh(new THREE.OctahedronGeometry(0.165, 0), arcMat);
+      orb.scale.set(0.75, 1.4, 0.75);
+      orb.position.y = 1.50;
       g.add(orb);
-      weaponTip.position.set(0, 1.48, 0);
+      weaponTip.position.set(0, 1.50, 0);
       g.add(weaponTip);
       handR.add(g);
       this._addOrbitingShards(torso, arcMat, 5);
     } else if (style === "glaive") {
-      // Obsidian Kintsugi Glaive — Tall Sweeping Ceremonial Polearm
       const g = new THREE.Group();
       g.rotation.x = Math.PI / 2 - 0.52;
-      const shaft = shadowMesh(new THREE.CylinderGeometry(0.032, 0.036, 2.25, 8), this.mats.darkArmor);
-      shaft.position.y = 0.45;
-      const collar = shadowMesh(new THREE.TorusGeometry(0.075, 0.024, 6, 12), this.mats.gold);
+      const shaft = shadowMesh(new THREE.CylinderGeometry(0.030, 0.035, 2.22, 12), this.mats.darkArmor);
+      shaft.position.y = 0.42;
+      const collar = shadowMesh(new THREE.TorusGeometry(0.068, 0.022, 8, 16), this.mats.gold);
       collar.rotation.x = Math.PI / 2;
       collar.position.y = 1.46;
-      const blade = shadowMesh(new THREE.ConeGeometry(0.16, 0.98, 4), this.mats.obsidian);
-      blade.scale.set(0.28, 1, 1.35);
-      blade.position.set(0, 1.94, 0.04);
-      blade.rotation.x = 0.08;
-      const goldEdge = shadowMesh(new THREE.BoxGeometry(0.024, 0.84, 0.065), this.mats.goldGlow);
-      goldEdge.position.set(0, 1.88, 0.14);
-      goldEdge.rotation.x = 0.12;
-      const pommel = shadowMesh(new THREE.ConeGeometry(0.055, 0.24, 4), this.mats.gold);
+      const blade = shadowMesh(SHARED_GLAIVE_BLADE, this.mats.obsidian);
+      blade.position.y = 1.46;
+      blade.rotation.y = Math.PI / 2;
+      const goldSpine = shadowMesh(new THREE.CapsuleGeometry(0.015, 0.78, 4, 8), this.mats.goldGlow);
+      goldSpine.position.set(0, 1.90, -0.02);
+      const pommel = shadowMesh(new THREE.ConeGeometry(0.052, 0.24, 8), this.mats.gold);
       pommel.rotation.x = Math.PI;
       pommel.position.y = -0.74;
-      g.add(shaft, collar, blade, goldEdge, pommel);
-      weaponTip.position.set(0, 2.32, 0.08);
+      g.add(shaft, collar, blade, goldSpine, pommel);
+      weaponTip.position.set(0, 2.45, 0.12);
       g.add(weaponTip);
       handR.add(g);
     } else if (style === "flail") {
-      // Vigil Censer-Flail — Gold-Shafted Swinging Porcelain-and-Gold War Censer!
-      const jadeGold = this.mats.makeCrystal("#f2d07a");
       const g = new THREE.Group();
       g.rotation.x = Math.PI / 2 - 0.56;
-      const shaft = shadowMesh(new THREE.CylinderGeometry(0.034, 0.04, 1.28, 8), this.mats.gold);
+      const shaft = shadowMesh(new THREE.CylinderGeometry(0.032, 0.038, 1.28, 12), this.mats.gold);
       shaft.position.y = 0.36;
-      const topRing = shadowMesh(new THREE.TorusGeometry(0.09, 0.022, 6, 12), this.mats.gold);
+      const topRing = shadowMesh(new THREE.TorusGeometry(0.088, 0.02, 8, 16), this.mats.gold);
       topRing.position.y = 1.04;
       g.add(shaft, topRing);
 
@@ -540,32 +685,36 @@ export class VesselRig {
       this.flailPivot.position.set(0, 1.04, 0);
       g.add(this.flailPivot);
 
-      const chain = shadowMesh(new THREE.CylinderGeometry(0.015, 0.015, 0.52, 6), this.mats.gold);
-      chain.position.y = 0.26;
-      const orb = shadowMesh(new THREE.DodecahedronGeometry(0.22, 0), this.mats.porcelain);
-      orb.position.y = 0.56;
-      const band = shadowMesh(new THREE.TorusGeometry(0.23, 0.028, 6, 14), this.mats.goldGlow);
-      band.position.y = 0.56;
-      const core = shadowMesh(new THREE.OctahedronGeometry(0.12, 0), jadeGold);
-      core.position.y = 0.56;
-      this.flailPivot.add(chain, orb, band, core);
-      weaponTip.position.set(0, 0.58, 0);
+      for (let c = 0; c < 4; c++) {
+        const link = shadowMesh(new THREE.TorusGeometry(0.030, 0.009, 6, 10), this.mats.gold);
+        link.position.y = 0.08 + c * 0.11;
+        link.rotation.y = (c % 2) * Math.PI / 2;
+        this.flailPivot.add(link);
+      }
+      const orb = shadowMesh(new THREE.SphereGeometry(0.19, 16, 12), this.mats.porcelain);
+      orb.position.y = 0.62;
+      const band1 = shadowMesh(new THREE.TorusGeometry(0.20, 0.024, 8, 18), this.mats.goldGlow);
+      band1.position.y = 0.62;
+      const band2 = band1.clone();
+      band2.rotation.y = Math.PI / 2;
+      this.flailPivot.add(orb, band1, band2);
+      weaponTip.position.set(0, 0.62, 0);
       this.flailPivot.add(weaponTip);
       handR.add(g);
     } else {
-      // Cinder Staff (Bronze-Gold Kiln Brazier Staff + Orbiting Molten Shards)
-      const emberMat = this.mats.makeCrystal("#f08d49");
+      const emberMat = this.mats.makeCrystal("#ff9b4e", 1.75);
       const g = new THREE.Group();
       g.rotation.x = Math.PI / 2 - 0.7;
-      const shaft = shadowMesh(new THREE.CylinderGeometry(0.036, 0.044, 1.95, 8), this.mats.darkArmor);
+      const shaft = shadowMesh(new THREE.CylinderGeometry(0.034, 0.042, 1.96, 12), this.mats.darkArmor);
       shaft.position.y = 0.36;
-      const cradle = shadowMesh(new THREE.TorusGeometry(0.20, 0.032, 6, 14, Math.PI * 1.45), this.mats.gold);
-      cradle.position.y = 1.40;
+      const cradle = shadowMesh(new THREE.TorusGeometry(0.21, 0.028, 8, 22, Math.PI * 1.45), this.mats.gold);
+      cradle.position.y = 1.42;
       cradle.rotation.z = -Math.PI * 0.72;
-      const core = shadowMesh(new THREE.OctahedronGeometry(0.155, 0), emberMat);
-      core.position.y = 1.44;
+      const core = shadowMesh(new THREE.OctahedronGeometry(0.145, 0), emberMat);
+      core.scale.set(0.8, 1.35, 0.8);
+      core.position.y = 1.45;
       g.add(shaft, cradle, core);
-      weaponTip.position.set(0, 1.44, 0);
+      weaponTip.position.set(0, 1.45, 0);
       g.add(weaponTip);
       handR.add(g);
       this._addOrbitingShards(torso, emberMat, 5);
@@ -573,63 +722,68 @@ export class VesselRig {
   }
 
   _addOrbitingShards(torso, crystalMat, count) {
+    // Concept-art radiant floating diamond crystals arrayed gracefully in a semi-halo behind the hero!
     for (let i = 0; i < count; i++) {
-      const shard = shadowMesh(new THREE.OctahedronGeometry(0.098, 0), crystalMat);
-      shard.scale.set(0.65, 1.7, 0.65);
-      const angle = (i / (count - 1) - 0.5) * 2.15;
+      const shard = shadowMesh(new THREE.OctahedronGeometry(0.105, 0), crystalMat);
+      shard.scale.set(0.55, 1.75, 0.42);
+      const angle = (i / (count - 1) - 0.5) * 2.25;
       shard.userData.baseAngle = angle;
       shard.userData.idx = i;
-      shard.position.set(Math.sin(angle) * 0.78, 0.88 + Math.cos(angle) * 0.44, -0.36);
+      shard.position.set(Math.sin(angle) * 0.84, 0.90 + Math.cos(angle) * 0.46, -0.34);
       torso.add(shard);
       this.orbitShards.push(shard);
     }
   }
 
   _buildArmor(torso, armL, armR, style, bw, bh) {
+    // Sculpted Nested Curved Dome Pauldrons (concept-art bruiser armor!) + Sculpted Breastplate
     const mat = style === "ember_collar" ? this.mats.obsidian : this.mats.darkArmor;
-    const trimMat = style === "spiked_jade" ? this.mats.makeCrystal("#59b88a") : this.mats.goldGlow;
+    const trimMat = style === "spiked_jade" ? this.mats.makeCrystal("#62d49a", 1.4) : this.mats.gold;
     [-1, 1].forEach(side => {
       const parent = side < 0 ? armL : armR;
-      const pauldron = shadowMesh(new THREE.DodecahedronGeometry(0.26 * bw, 0), mat);
-      pauldron.scale.set(1.28, 0.86, 1.18);
-      pauldron.position.set(side * 0.09, 0.07, 0);
-      const rim = shadowMesh(new THREE.TorusGeometry(0.22 * bw, 0.028, 6, 12), trimMat);
-      rim.rotation.x = Math.PI / 2;
-      rim.position.set(side * 0.09, 0.05, 0);
-      parent.add(pauldron, rim);
+      // Upper dome pauldron
+      const p1 = shadowMesh(SHARED_PAULDRON_GEO, mat);
+      p1.scale.set(1.22 * bw, 1.05, 1.18);
+      p1.position.set(side * 0.08, 0.06, 0);
+      p1.rotation.z = -side * 0.35;
+      const r1 = shadowMesh(new THREE.TorusGeometry(0.27 * bw, 0.022, 8, 20), trimMat);
+      r1.rotation.x = Math.PI / 2;
+      r1.rotation.y = side * 0.35;
+      r1.position.set(side * 0.09, 0.01, 0);
+      // Lower layered lamination lames
+      const p2 = shadowMesh(SHARED_PAULDRON_GEO, style === "porcelain_aegis" ? this.mats.porcelain : mat);
+      p2.scale.set(1.06 * bw, 0.85, 1.04);
+      p2.position.set(side * 0.12, -0.06, 0);
+      p2.rotation.z = -side * 0.52;
+      parent.add(p1, r1, p2);
 
       if (style === "spiked_jade" || style === "basalt_heavy") {
-        const spike = shadowMesh(new THREE.ConeGeometry(0.068, 0.34, 5), trimMat);
-        spike.position.set(side * 0.24, 0.24, 0);
-        spike.rotation.z = -side * 0.52;
-        parent.add(spike);
-      }
-      if (style === "porcelain_aegis") {
-        const plate = shadowMesh(new THREE.BoxGeometry(0.18, 0.28, 0.26), this.mats.porcelain);
-        plate.position.set(side * 0.20, 0.10, 0);
-        plate.rotation.z = -side * 0.22;
-        parent.add(plate);
+        const crest = shadowMesh(new THREE.ConeGeometry(0.058, 0.32, 6), trimMat);
+        crest.position.set(side * 0.24, 0.22, 0);
+        crest.rotation.z = -side * 0.55;
+        parent.add(crest);
       }
     });
-    const breastplate = shadowMesh(new THREE.BoxGeometry(0.60 * bw, 0.44 * bh, 0.28), this.mats.obsidian);
-    breastplate.position.set(0, 0.46 * bh, 0.22 * bw);
-    const goldCrack = shadowMesh(new THREE.BoxGeometry(0.48 * bw, 0.048, 0.30), trimMat);
-    goldCrack.position.set(0, 0.47 * bh, 0.23 * bw);
-    goldCrack.rotation.z = 0.28;
-    torso.add(breastplate, goldCrack);
+
+    // Curved sculpted pectoral cuirass plate
+    const plate = shadowMesh(new THREE.SphereGeometry(0.38 * bw, 18, 12, -Math.PI * 0.42, Math.PI * 0.84, Math.PI * 0.25, Math.PI * 0.5), style === "porcelain_aegis" ? this.mats.porcelain : this.mats.obsidian);
+    plate.rotation.y = Math.PI / 2;
+    plate.scale.set(0.95, 1.15 * bh, 1.05);
+    plate.position.set(0, 0.44 * bh, 0.05);
+    torso.add(plate);
   }
 
   _buildGauntlets(handL, handR, torso, style) {
-    const glow = style === "tempest_rings" ? this.mats.makeCrystal("#7cdcf0")
-      : style === "orbit_bracers" ? this.mats.makeCrystal("#ebe3ca")
-      : style === "venom_claws" ? this.mats.makeCrystal("#59b88a")
+    const glow = style === "tempest_rings" ? this.mats.makeCrystal("#82e4ff", 1.8)
+      : style === "orbit_bracers" ? this.mats.makeCrystal("#fff2d4", 1.7)
+      : style === "venom_claws" ? this.mats.makeCrystal("#64d69e", 1.7)
       : this.mats.goldGlow;
     [handL, handR].forEach(hand => {
-      const cuff = shadowMesh(new THREE.CylinderGeometry(0.128, 0.11, 0.28, 8), this.mats.gold);
-      cuff.position.y = 0.11;
-      const ring = shadowMesh(new THREE.TorusGeometry(0.165, 0.025, 6, 16), glow);
+      const cuff = shadowMesh(new THREE.CylinderGeometry(0.122, 0.102, 0.28, 12), this.mats.gold);
+      cuff.position.y = 0.12;
+      const ring = shadowMesh(new THREE.TorusGeometry(0.155, 0.022, 8, 20), glow);
       ring.rotation.x = Math.PI / 2;
-      ring.position.y = 0.15;
+      ring.position.y = 0.16;
       hand.add(cuff, ring);
     });
     if (this.orbitShards.length === 0) {
@@ -666,7 +820,7 @@ export class VesselRig {
   }
 
   getHeadWorldPos() {
-    return this.root.position.clone().add(new THREE.Vector3(0, 2.32, 0));
+    return this.root.position.clone().add(new THREE.Vector3(0, 2.34, 0));
   }
 
   update(dt, time, isForgePreview = false) {
@@ -674,13 +828,13 @@ export class VesselRig {
     if (!p.torso) return;
 
     const breath = Math.sin(time * 2.4);
-    p.torso.position.y = 0.08 + breath * 0.026;
+    p.torso.position.y = 0.08 + breath * 0.024;
     p.head.rotation.y = Math.sin(time * 1.1) * 0.08;
     p.cloakPivot.rotation.x = 0.14 + Math.sin(time * 2.2) * 0.07;
 
     if (this.censerPivot) {
-      this.censerPivot.rotation.z = Math.sin(time * 2.6) * 0.22;
-      this.censerPivot.rotation.x = Math.cos(time * 1.9) * 0.12;
+      this.censerPivot.rotation.z = Math.sin(time * 2.5) * 0.20;
+      this.censerPivot.rotation.x = Math.cos(time * 1.8) * 0.11;
     }
     if (this.flailPivot) {
       const sway = this.anim.state === "melee" || this.anim.state === "slam" ? 0.65 : 0.22;
@@ -688,18 +842,18 @@ export class VesselRig {
       this.flailPivot.rotation.x = Math.cos(time * 2.9) * sway * 0.6;
     }
     if (this.haloRing) {
-      this.haloRing.rotation.z = Math.sin(time * 0.9) * 0.12;
+      this.haloRing.rotation.z = Math.sin(time * 0.85) * 0.10;
     }
 
     this.orbitShards.forEach((sh, i) => {
-      const a = sh.userData.baseAngle + Math.sin(time * 1.4 + i) * 0.12;
+      const a = sh.userData.baseAngle + Math.sin(time * 1.4 + i) * 0.10;
       sh.position.set(
-        Math.sin(a) * 0.78,
-        0.88 + Math.cos(a) * 0.44 + Math.sin(time * 3.1 + i * 1.3) * 0.07,
-        -0.36
+        Math.sin(a) * 0.84,
+        0.90 + Math.cos(a) * 0.46 + Math.sin(time * 3.0 + i * 1.3) * 0.07,
+        -0.34
       );
-      sh.rotation.y = time * 1.8 + i;
-      sh.rotation.z = Math.sin(time * 2 + i) * 0.2;
+      sh.rotation.y = time * 1.6 + i;
+      sh.rotation.z = Math.sin(time * 1.9 + i) * 0.18;
     });
 
     if (this.shieldBubble && this.shieldBubble.visible) {
