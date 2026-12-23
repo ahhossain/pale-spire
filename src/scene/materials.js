@@ -1,11 +1,11 @@
 import * as THREE from "three";
 
-// Ultra-Fast Porcelain, Obsidian & Kintsugi Gold Material Library
-// Uses ONLY MeshLambertMaterial & MeshBasicMaterial (zero PBR, zero Phong per-pixel pow() specular!)
-// Runs smoothly even on integrated laptops and software WebGL while preserving crisp kintsugi gold veins.
+// High-Craft Porcelain, Obsidian & Kintsugi Gold Material Library
+// Crafted procedural 512x512 stone flagstones, branching gold kintsugi cracks, smooth ceramic porcelain,
+// and subtle metallic sheen — fast on real GPUs with clean Phong/Lambert shaders (zero heavy PBR stalls).
 
-function makeKintsugiTextures(baseHex = "#242933", veinHex = "#e8be6a", tileGrid = true, crackCount = 6) {
-  const size = 256;
+function makeKintsugiTextures(baseHex, veinHex, opts = {}) {
+  const { tileGrid = false, crackCount = 7, size = 512, seedOffset = 0, bevels = true, runeCircles = false } = opts;
   const cDiff = document.createElement("canvas");
   cDiff.width = size; cDiff.height = size;
   const gDiff = cDiff.getContext("2d");
@@ -19,175 +19,224 @@ function makeKintsugiTextures(baseHex = "#242933", veinHex = "#e8be6a", tileGrid
   gEmis.fillStyle = "#000000";
   gEmis.fillRect(0, 0, size, size);
 
-  let seed = 1337 + crackCount * 97;
+  let seed = 4219 + crackCount * 131 + seedOffset * 997;
   const rand = () => {
     seed = (seed * 16807) % 2147483647;
     return (seed - 1) / 2147483646;
   };
-  for (let i = 0; i < 650; i++) {
-    const x = rand() * size, y = rand() * size, r = 1 + rand() * 2.5;
-    gDiff.fillStyle = rand() > 0.5 ? "rgba(235, 232, 224, 0.04)" : "rgba(6, 8, 12, 0.09)";
-    gDiff.fillRect(x, y, r, r);
+
+  // Multi-scale carved stone weathering & mineral grain
+  for (let i = 0; i < 2200; i++) {
+    const x = rand() * size, y = rand() * size, w = 1 + rand() * 5, h = 1 + rand() * 4;
+    const isLight = rand() > 0.52;
+    gDiff.fillStyle = isLight ? "rgba(244, 240, 230, 0.045)" : "rgba(6, 8, 12, 0.095)";
+    gDiff.fillRect(x, y, w, h);
   }
 
+  // Flagstone slabs with staggered brick offset, recessed mortar & subtle lit top-left bevels!
   if (tileGrid) {
-    const step = 64;
-    gDiff.strokeStyle = "rgba(9, 11, 16, 0.65)";
-    gDiff.lineWidth = 2;
-    for (let x = 0; x <= size; x += step) {
-      gDiff.beginPath(); gDiff.moveTo(x, 0); gDiff.lineTo(x, size); gDiff.stroke();
+    const step = size / 4;
+    for (let row = 0; row < 4; row++) {
+      const offsetX = (row % 2) * (step * 0.5);
+      for (let col = -1; col < 5; col++) {
+        const tx = col * step + offsetX;
+        const ty = row * step;
+        // Subtle per-tile tonal variation so stone looks hand-laid, never repetitive
+        const shade = (rand() - 0.5) * 14;
+        gDiff.fillStyle = shade > 0 ? `rgba(245,240,232,${shade / 300})` : `rgba(8,10,14,${-shade / 240})`;
+        gDiff.fillRect(tx + 3, ty + 3, step - 6, step - 6);
+
+        if (bevels) {
+          gDiff.strokeStyle = "rgba(255, 250, 240, 0.09)";
+          gDiff.lineWidth = 2;
+          gDiff.beginPath();
+          gDiff.moveTo(tx + 3, ty + step - 4);
+          gDiff.lineTo(tx + 3, ty + 3);
+          gDiff.lineTo(tx + step - 4, ty + 3);
+          gDiff.stroke();
+        }
+
+        // Recessed dark grout seam
+        gDiff.strokeStyle = "rgba(8, 10, 15, 0.72)";
+        gDiff.lineWidth = 3.5;
+        gDiff.strokeRect(tx, ty, step, step);
+      }
     }
-    for (let y = 0; y <= size; y += step) {
-      gDiff.beginPath(); gDiff.moveTo(0, y); gDiff.lineTo(size, y); gDiff.stroke();
+
+    if (runeCircles) {
+      gDiff.strokeStyle = "rgba(228, 188, 104, 0.16)";
+      gDiff.lineWidth = 2;
+      gDiff.strokeRect(size * 0.15, size * 0.15, size * 0.7, size * 0.7);
     }
   }
 
+  // Delicate branching Kintsugi Gold Cracks (fine gilded lacquer veins!)
   const drawBranch = (x, y, angle, len, width, depth) => {
-    if (depth <= 0 || len < 5) return;
+    if (depth <= 0 || len < 7) return;
     let cx = x, cy = y, a = angle;
-    const steps = Math.max(3, Math.floor(len / 9));
+    const steps = Math.max(4, Math.floor(len / 11));
     gDiff.beginPath(); gDiff.moveTo(cx, cy);
     gEmis.beginPath(); gEmis.moveTo(cx, cy);
     for (let s = 0; s < steps; s++) {
-      a += (rand() - 0.5) * 0.65;
+      a += (rand() - 0.5) * 0.62;
       const seg = len / steps;
       cx += Math.cos(a) * seg;
       cy += Math.sin(a) * seg;
       gDiff.lineTo(cx, cy);
       gEmis.lineTo(cx, cy);
-      if (s > 1 && rand() < 0.25 && depth > 1) {
-        drawBranch(cx, cy, a + (rand() > 0.5 ? 0.72 : -0.72), len * 0.52, width * 0.65, depth - 1);
+      if (s > 1 && rand() < 0.26 && depth > 1) {
+        drawBranch(cx, cy, a + (rand() > 0.5 ? 0.68 : -0.68), len * 0.52, width * 0.62, depth - 1);
       }
     }
-    gDiff.strokeStyle = veinHex;
-    gDiff.lineWidth = width;
+    // Dark fracture shadow edge under the gold
+    gDiff.strokeStyle = "rgba(10, 8, 5, 0.55)";
+    gDiff.lineWidth = width + 2.0;
     gDiff.lineCap = "round";
     gDiff.stroke();
 
+    // Molten Kintsugi Gold fill
+    gDiff.strokeStyle = veinHex;
+    gDiff.lineWidth = width;
+    gDiff.stroke();
+
     gEmis.strokeStyle = veinHex;
-    gEmis.lineWidth = width * 1.1;
+    gEmis.lineWidth = width * 1.15;
     gEmis.lineCap = "round";
     gEmis.stroke();
   };
 
   for (let i = 0; i < crackCount; i++) {
-    drawBranch(rand() * size, rand() * size, rand() * Math.PI * 2, 32 + rand() * 58, 0.65 + rand() * 0.65, 2);
+    drawBranch(rand() * size, rand() * size, rand() * Math.PI * 2, 48 + rand() * 115, 0.9 + rand() * 1.0, 2);
   }
 
   const wrap = (canvas) => {
     const tex = new THREE.CanvasTexture(canvas);
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.generateMipmaps = false;
-    tex.minFilter = THREE.LinearFilter;
+    tex.anisotropy = 4;
     return tex;
   };
   return { map: wrap(cDiff), emissiveMap: wrap(cEmis) };
 }
 
 function makePorcelainTexture() {
-  const size = 128;
+  const size = 256;
   const c = document.createElement("canvas");
   c.width = size; c.height = size;
   const g = c.getContext("2d");
-  const grad = g.createLinearGradient(0, 0, 0, size);
-  grad.addColorStop(0, "#fbf8f2");
-  grad.addColorStop(1, "#dfd8ca");
+
+  const grad = g.createRadialGradient(size * 0.5, size * 0.35, 10, size * 0.5, size * 0.5, size * 0.72);
+  grad.addColorStop(0, "#fffdf8");
+  grad.addColorStop(0.65, "#f0eadf");
+  grad.addColorStop(1, "#d5cdc0");
   g.fillStyle = grad;
   g.fillRect(0, 0, size, size);
 
-  g.strokeStyle = "#d9ae58";
-  g.lineWidth = 1.4;
+  // Fine hairline kintsugi gold crack across brow & cheek
+  g.strokeStyle = "#deb45e";
+  g.lineWidth = 2.0;
+  g.lineCap = "round";
   g.beginPath();
-  g.moveTo(22, 10); g.lineTo(42, 38); g.lineTo(36, 64); g.lineTo(54, 88);
+  g.moveTo(48, 22); g.lineTo(86, 82); g.lineTo(74, 134); g.lineTo(114, 188);
+  g.stroke();
+
+  g.lineWidth = 1.1;
+  g.beginPath();
+  g.moveTo(86, 82); g.lineTo(132, 98);
+  g.moveTo(74, 134); g.lineTo(52, 162);
   g.stroke();
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.generateMipmaps = false;
-  tex.minFilter = THREE.LinearFilter;
   return tex;
 }
 
 function makeShadowBlobTexture() {
-  const size = 64;
+  const size = 128;
   const c = document.createElement("canvas");
   c.width = size; c.height = size;
   const g = c.getContext("2d");
-  const grad = g.createRadialGradient(size / 2, size / 2, 4, size / 2, size / 2, size / 2);
-  grad.addColorStop(0, "rgba(8, 10, 14, 0.74)");
-  grad.addColorStop(0.55, "rgba(8, 10, 14, 0.36)");
-  grad.addColorStop(1, "rgba(8, 10, 14, 0)");
+  const grad = g.createRadialGradient(size / 2, size / 2, 8, size / 2, size / 2, size / 2);
+  grad.addColorStop(0, "rgba(7, 9, 14, 0.76)");
+  grad.addColorStop(0.5, "rgba(7, 9, 14, 0.38)");
+  grad.addColorStop(1, "rgba(7, 9, 14, 0)");
   g.fillStyle = grad;
   g.fillRect(0, 0, size, size);
-  const tex = new THREE.CanvasTexture(c);
-  tex.generateMipmaps = false;
-  tex.minFilter = THREE.LinearFilter;
-  return tex;
+  return new THREE.CanvasTexture(c);
 }
 
 export function createMaterialLibrary() {
-  const floorTex = makeKintsugiTextures("#58606a", "#e4bc68", true, 6);
-  floorTex.map.repeat.set(3, 3);
-  floorTex.emissiveMap.repeat.set(3, 3);
+  const floorTex = makeKintsugiTextures("#606872", "#e8c068", { tileGrid: true, crackCount: 7, size: 512, seedOffset: 1 });
+  floorTex.map.repeat.set(3, 2.5);
+  floorTex.emissiveMap.repeat.set(3, 2.5);
 
-  const stoneTex = makeKintsugiTextures("#2e3540", "#d9ae56", false, 5);
-  const armorTex = makeKintsugiTextures("#1f2530", "#e3b962", false, 5);
-  const obsidianTex = makeKintsugiTextures("#191e27", "#e8be66", false, 5);
+  const stoneTex = makeKintsugiTextures("#2b323d", "#dfb358", { tileGrid: false, crackCount: 5, size: 256, seedOffset: 2 });
+  const armorTex = makeKintsugiTextures("#1a2029", "#e6bc64", { tileGrid: false, crackCount: 5, size: 256, seedOffset: 3 });
+  const obsidianTex = makeKintsugiTextures("#131821", "#f0c464", { tileGrid: false, crackCount: 6, size: 256, seedOffset: 4 });
   const porcelainTex = makePorcelainTexture();
   const shadowBlobTex = makeShadowBlobTexture();
 
-  // Pure MeshLambertMaterial & MeshBasicMaterial (ultra-cheap GPU shaders!)
   const floorTile = new THREE.MeshLambertMaterial({
     map: floorTex.map,
-    emissive: new THREE.Color("#d9aa4e"),
+    emissive: new THREE.Color("#deb050"),
     emissiveMap: floorTex.emissiveMap,
     emissiveIntensity: 0.48
   });
 
   const darkStone = new THREE.MeshLambertMaterial({
     map: stoneTex.map,
-    emissive: new THREE.Color("#c9993f"),
+    emissive: new THREE.Color("#cfa044"),
     emissiveMap: stoneTex.emissiveMap,
-    emissiveIntensity: 0.36
+    emissiveIntensity: 0.38
   });
 
-  const darkArmor = new THREE.MeshLambertMaterial({
+  const darkArmor = new THREE.MeshPhongMaterial({
     map: armorTex.map,
-    emissive: new THREE.Color("#e4b95c"),
+    emissive: new THREE.Color("#e8be62"),
     emissiveMap: armorTex.emissiveMap,
-    emissiveIntensity: 0.5
+    emissiveIntensity: 0.52,
+    shininess: 36,
+    specular: new THREE.Color("#5a6575")
   });
 
-  const obsidian = new THREE.MeshLambertMaterial({
+  const obsidian = new THREE.MeshPhongMaterial({
     map: obsidianTex.map,
-    emissive: new THREE.Color("#eab956"),
+    emissive: new THREE.Color("#f0c25e"),
     emissiveMap: obsidianTex.emissiveMap,
-    emissiveIntensity: 0.65
+    emissiveIntensity: 0.68,
+    shininess: 65,
+    specular: new THREE.Color("#8894a8")
   });
 
-  const porcelain = new THREE.MeshLambertMaterial({
+  const porcelain = new THREE.MeshPhongMaterial({
     map: porcelainTex,
-    color: new THREE.Color("#faf6ee"),
-    emissive: new THREE.Color("#2b2720"),
-    emissiveIntensity: 0.22
+    color: new THREE.Color("#fcf9f2"),
+    emissive: new THREE.Color("#29251e"),
+    emissiveIntensity: 0.2,
+    shininess: 48,
+    specular: new THREE.Color("#ffffff")
   });
 
-  const porcelainEye = new THREE.MeshBasicMaterial({ color: new THREE.Color("#0b0e13") });
+  const porcelainEye = new THREE.MeshBasicMaterial({ color: new THREE.Color("#090b10") });
 
-  const gold = new THREE.MeshLambertMaterial({
-    color: new THREE.Color("#ecc46e"),
-    emissive: new THREE.Color("#9e7222"),
-    emissiveIntensity: 0.4
+  const gold = new THREE.MeshPhongMaterial({
+    color: new THREE.Color("#ebc26c"),
+    emissive: new THREE.Color("#a87822"),
+    emissiveIntensity: 0.36,
+    shininess: 85,
+    specular: new THREE.Color("#fff5d4")
   });
 
-  const goldGlow = new THREE.MeshBasicMaterial({
-    color: new THREE.Color("#f7d588")
-  });
+  const goldGlow = new THREE.MeshBasicMaterial({ color: new THREE.Color("#fae09e") });
 
   const clothDark = new THREE.MeshLambertMaterial({
-    color: new THREE.Color("#1b2029"),
+    color: new THREE.Color("#181d26"),
     side: THREE.DoubleSide
+  });
+
+  const distantSpire = new THREE.MeshLambertMaterial({
+    color: new THREE.Color("#36414f"),
+    fog: true
   });
 
   const shadowBlob = new THREE.MeshBasicMaterial({
@@ -196,29 +245,17 @@ export function createMaterialLibrary() {
     depthWrite: false
   });
 
-  const makeAccent = (hex, glow = 0.25) => new THREE.MeshLambertMaterial({
+  const makeAccent = (hex, glow = 0.26) => new THREE.MeshLambertMaterial({
     color: new THREE.Color(hex),
     emissive: new THREE.Color(hex),
     emissiveIntensity: glow,
     side: THREE.DoubleSide
   });
 
-  const makeCrystal = (hex) => new THREE.MeshBasicMaterial({
-    color: new THREE.Color(hex)
-  });
+  const makeCrystal = (hex) => new THREE.MeshBasicMaterial({ color: new THREE.Color(hex) });
 
   return {
-    floorTile,
-    darkStone,
-    darkArmor,
-    obsidian,
-    porcelain,
-    porcelainEye,
-    gold,
-    goldGlow,
-    clothDark,
-    shadowBlob,
-    makeAccent,
-    makeCrystal
+    floorTile, darkStone, darkArmor, obsidian, porcelain, porcelainEye,
+    gold, goldGlow, clothDark, distantSpire, shadowBlob, makeAccent, makeCrystal
   };
 }

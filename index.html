@@ -19,20 +19,23 @@
   <div class="hud-top">
     <div class="hud-group">
       <div class="k-pill" title="Current Spire Floor">
-        <span id="floorIco"></span><span id="floorNum">FORGE</span>
+        <span id="floorIco"></span><span id="floorNum">VESSEL FORGE</span>
       </div>
-      <div class="k-pill salt-pill" id="saltPill" title="Saltglass Shards">
+      <div class="k-pill salt-pill" id="saltPill" title="Saltglass Shards — Spend at the Salt-Ledger Exchange">
         <span id="saltIco"></span><span id="saltNum">0</span>
       </div>
-      <button class="k-pill perf-pill" id="perfPill" title="Click to toggle 3D resolution scale (100% / 75% / 60%)">-- FPS</button>
+      <button class="k-pill perf-pill" id="perfPill" title="Click to cycle 3D graphics quality (HIGH Shadows / MED / LOW)">-- FPS</button>
     </div>
 
     <div class="combat-center-hud hidden" id="combatCenterHud">
-      <div class="aether-bar" id="aetherBar" title="Gain +2 Aether every turn (max 6)"></div>
+      <div class="aether-bar" id="aetherBar" title="Gain Aether every turn; unused Aether banks up to cap"></div>
       <div class="turn-tag" id="turnTag">TURN 1</div>
     </div>
 
     <div class="hud-group">
+      <button class="k-pill bag-btn hidden" id="bagBtn" title="Inspect Vessel Aspects &amp; Relics">
+        <span id="bagIco"></span><span id="bagCount">RELICS 0</span>
+      </button>
       <button class="icon-btn" id="codexBtn" title="Status &amp; % Scaling Codex"></button>
       <button class="icon-btn" id="sfxBtn" title="Toggle Sound"></button>
       <button class="icon-btn" id="forgeResetBtn" title="Return to Vessel Forge"></button>
@@ -51,8 +54,9 @@
   <div class="forge-layer open" id="forgeLayer">
     <div class="forge-panel forge-left">
       <div class="forge-brand">
-        <div class="brand-kicker">THE PALE SPIRE · 3D VERTICAL SLICE</div>
+        <div class="brand-kicker">THE PALE SPIRE · 6-FLOOR 3D ROGUELIKE</div>
         <div class="brand-title">FORGE YOUR VESSEL</div>
+        <div class="run-history-strip" id="runHistoryStrip"></div>
       </div>
 
       <div class="mode-tabs">
@@ -78,35 +82,35 @@
         </div>
       </div>
 
-      <!-- Mode 2: Custom Aspect Picker -->
+      <!-- Mode 2: Custom Aspect Picker (6 Masks, 6 Weapons, 5 Cloaks) -->
       <div class="forge-section hidden" id="customSection">
         <div class="aspect-group">
-          <div class="ag-label">1. PORCELAIN MASK <span>Grants Passive + Silhouette</span></div>
+          <div class="ag-label">1. PORCELAIN MASK <span>Passive + 3D Silhouette</span></div>
           <div class="aspect-grid" id="maskPicker"></div>
         </div>
         <div class="aspect-group">
-          <div class="ag-label">2. WEAPON <span>Grants Free Basic Attack (1×/turn)</span></div>
+          <div class="ag-label">2. WEAPON <span>Free Basic Attack (1×/turn)</span></div>
           <div class="aspect-grid" id="weaponPicker"></div>
         </div>
         <div class="aspect-group">
-          <div class="ag-label">3. CLOAK <span>Grants Utility Spell (1 Aether) + Accent</span></div>
+          <div class="ag-label">3. CLOAK <span>Utility Spell (1 Aether) + Accent</span></div>
           <div class="aspect-grid" id="cloakPicker"></div>
         </div>
       </div>
     </div>
 
-    <!-- Right-side Live Vessel Summary & Launch CTA (leaves center wide open for 3D rotating hero!) -->
+    <!-- Right-side Live Vessel Summary & Launch CTA -->
     <div class="forge-panel forge-right">
       <div class="fr-head">
         <span class="fr-title" id="summaryName">VESSEL SUMMARY</span>
-        <span class="fr-tag">3 START · 2 CLIMB</span>
+        <span class="fr-tag">6 FLOORS · BOSS</span>
       </div>
       <div class="fr-stats" id="summaryStats"></div>
       <div class="fr-kit" id="summaryKit"></div>
       <div class="fr-climb-note">
-        <b>Climb Aspects (Locked at Start):</b> Win Floor 1 to forge <b>Armor</b> (2-Aether Heavy/AoE) or <b>Gauntlets</b> (3-Aether Finisher) directly onto your 3D hero!
+        <b>Climb the Pale Spire:</b> Forge <b>Armor</b> (2-Aether Heavy/AoE) &amp; <b>Gauntlets</b> (3-Aether Finishers) onto your 3D hero, trade <b>Saltglass ◆</b> at the Guild Exchange, and topple <b>The Pale Sovereign</b> on Floor 6.
       </div>
-      <button class="gold-cta" id="startClimbBtn">ENTER FLOOR 1 ▶</button>
+      <button class="gold-cta" id="startClimbBtn">BEGIN CLIMB ▶</button>
     </div>
   </div>
 
@@ -128,24 +132,97 @@
     <div class="hud-wing status-wing" id="unitStatusPanel"></div>
   </div>
 
-  <!-- ===== POST-FLOOR-1 ASPECT DRAFT / SPOILS OVERLAY ===== -->
+  <!-- ===== 6-FLOOR BRANCHING SPIRE MAP OVERLAY ===== -->
+  <div class="modal-overlay" id="mapOverlay">
+    <div class="modal-shell map-shell">
+      <div class="modal-head-row">
+        <div>
+          <div class="modal-kicker">THE PALE SPIRE · ASCENT CHART</div>
+          <div class="modal-title" id="mapTitle">CHOOSE YOUR NEXT CHAMBER</div>
+        </div>
+        <div class="map-vessel-strip" id="mapVesselStrip"></div>
+      </div>
+      <div class="spire-floors-list" id="spireFloorsList"></div>
+    </div>
+  </div>
+
+  <!-- ===== THE SALT-LEDGER GUILD EXCHANGE (SHOP) ===== -->
+  <div class="modal-overlay" id="shopOverlay">
+    <div class="modal-shell shop-shell">
+      <div class="shop-sticky-head">
+        <div>
+          <div class="modal-kicker" id="shopKicker">THE SALT-LEDGER GUILD</div>
+          <div class="modal-title" id="shopTitle">SALT-LEDGER EXCHANGE</div>
+        </div>
+        <div class="shop-head-actions">
+          <div class="shop-wallet" id="shopWallet">◆ 0</div>
+          <button class="gold-outline-btn" id="shopMendBtn">MEND +45% HP (40 ◆)</button>
+          <button class="gold-outline-btn" id="shopRerollBtn">↻ REROLL (35 ◆)</button>
+          <button class="gold-cta shop-leave-btn" id="shopLeaveBtn">CONTINUE CLIMB →</button>
+        </div>
+      </div>
+
+      <div class="shop-section-hdr">
+        <span>GUILD RELICS</span>
+        <span class="shop-hint">Common (45–55 ◆) · Rare (115–140 ◆) · Epic (225–255 ◆) · Unique (365–390 ◆)</span>
+      </div>
+      <div class="shop-grid" id="shopRelicsGrid"></div>
+
+      <div class="shop-section-hdr" style="margin-top:6px">
+        <span>KILN ASPECT ANVIL</span>
+        <span class="shop-hint">Bolt Armor, Gauntlets, or alternate Aspects directly onto your 3D Vessel!</span>
+      </div>
+      <div class="shop-grid aspect-anvil-grid" id="shopAspectsGrid"></div>
+    </div>
+  </div>
+
+  <!-- ===== QUIET CAIRN SHRINE OVERLAY ===== -->
+  <div class="modal-overlay" id="shrineOverlay">
+    <div class="modal-shell shrine-shell">
+      <div class="modal-kicker">QUIET CAIRN · SANCTUARY</div>
+      <div class="modal-title" id="shrineTitle">CHOOSE A BLESSING</div>
+      <div class="modal-sub" id="shrineSub">Pale lantern-smoke curls around an unbroken porcelain altar. Choose one offering before ascending.</div>
+      <div class="spoils-grid" id="shrineGrid"></div>
+    </div>
+  </div>
+
+  <!-- ===== POST-COMBAT ASPECT / RELIC SPOILS DRAFT ===== -->
   <div class="modal-overlay" id="spoilsOverlay">
     <div class="modal-shell">
-      <div class="modal-kicker">VICTORY · KINTSUGI SPOILS</div>
+      <div class="modal-kicker" id="spoilsKicker">VICTORY · KINTSUGI SPOILS</div>
       <div class="modal-title" id="spoilsTitle">FORGE A NEW ASPECT ONTO YOUR VESSEL</div>
       <div class="modal-sub" id="spoilsSub">Choose one Aspect to permanently bolt onto your 3D hero and unlock its Aether skill.</div>
       <div class="spoils-grid" id="spoilsGrid"></div>
     </div>
   </div>
 
-  <!-- ===== END / RETRY OVERLAY ===== -->
+  <!-- ===== VESSEL LOADOUT & RELICS BAG MODAL ===== -->
+  <div class="modal-overlay" id="bagOverlay">
+    <div class="modal-shell bag-shell">
+      <div class="modal-head-row">
+        <div>
+          <div class="modal-kicker">VESSEL LEDGER</div>
+          <div class="modal-title" id="bagTitle">EQUIPPED ASPECTS &amp; RELICS</div>
+        </div>
+        <button class="cx-close" id="bagCloseBtn">✕</button>
+      </div>
+      <div class="bag-stats-bar" id="bagStatsBar"></div>
+      <div class="shop-section-hdr"><span>5 MODULAR 3D ASPECTS</span></div>
+      <div class="bag-aspects-grid" id="bagAspectsGrid"></div>
+      <div class="shop-section-hdr" style="margin-top:4px"><span>SALT-LEDGER RELICS</span></div>
+      <div class="bag-relics-grid" id="bagRelicsGrid"></div>
+    </div>
+  </div>
+
+  <!-- ===== VICTORY / DEFEAT SUMMARY OVERLAY ===== -->
   <div class="modal-overlay" id="endOverlay">
     <div class="modal-shell end-shell">
       <div class="modal-kicker" id="endKicker">THE PALE SPIRE</div>
-      <div class="modal-title" id="endTitle">SLICE COMPLETE</div>
+      <div class="modal-title" id="endTitle">SUMMIT CONQUERED</div>
       <div class="modal-sub" id="endSub"></div>
+      <div class="end-summary-grid" id="endSummaryGrid"></div>
       <div class="end-actions">
-        <button class="gold-cta" id="endRematchBtn">TEST AGAIN (SAME VESSEL)</button>
+        <button class="gold-cta" id="endRematchBtn">CLIMB AGAIN (SAME VESSEL)</button>
         <button class="gold-outline-btn" id="endReforgeBtn">FORGE NEW VESSEL</button>
       </div>
     </div>

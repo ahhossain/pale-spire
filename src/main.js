@@ -2,8 +2,8 @@ import * as THREE from "three";
 import "./styles.css";
 import { ICONS } from "./data/icons.js";
 import {
-  CODEX, MASKS, WEAPONS, CLOAKS, ARMORS, GAUNTLETS,
-  HERO_BASE, VESSEL_NAMES, VESSEL_TITLES, ENEMIES, FLOOR_WAVES
+  CODEX, MASKS, WEAPONS, CLOAKS, ARMORS, GAUNTLETS, RELICS,
+  HERO_BASE, VESSEL_NAMES, VESSEL_TITLES, ENEMIES, FLOORS
 } from "./data/aspects.js";
 import { createMaterialLibrary } from "./scene/materials.js";
 import { SpireArena } from "./scene/arena.js";
@@ -22,26 +22,45 @@ const formatRichText = (text) => String(text).replace(KW_REGEX, (m) => {
 });
 
 const pickRand = (arr) => arr[Math.floor(Math.random() * arr.length)];
+const shuffle = (arr) => [...arr].sort(() => Math.random() - 0.5);
 const wait = (ms) => new Promise(r => setTimeout(r, ms));
 const mitigate = (raw, resist) => {
   const eff = Math.max(-25, resist);
   return raw * (eff >= 0 ? 100 / (100 + eff) : 2 - 100 / (100 - eff));
 };
 
-// ===== THREE.JS SCENE SETUP (Ultra-Fast WebGL + Software-Renderer Auto-Scaling) =====
+// ===== PERSISTENT RUN HISTORY =====
+const STATS_KEY = "pale_spire_stats_v1";
+function loadRunStats() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STATS_KEY) || "{}");
+    return { runs: raw.runs || 0, wins: raw.wins || 0, bestFloor: raw.bestFloor || 0 };
+  } catch {
+    return { runs: 0, wins: 0, bestFloor: 0 };
+  }
+}
+function saveRunStats(patch) {
+  const cur = loadRunStats();
+  const next = {
+    runs: patch.runs ?? cur.runs,
+    wins: patch.wins ?? cur.wins,
+    bestFloor: Math.max(cur.bestFloor, patch.bestFloor || 0)
+  };
+  try { localStorage.setItem(STATS_KEY, JSON.stringify(next)); } catch {}
+  return next;
+}
+
+// ===== THREE.JS SCENE SETUP (GPU-Aware Crisp Shadows + Software Fallback) =====
 let vpW = window.innerWidth;
 let vpH = window.innerHeight;
 const stageEl = document.getElementById("stage3d");
 const renderer = new THREE.WebGLRenderer({
-  antialias: false,
+  antialias: true,
   powerPreference: "high-performance",
-  precision: "mediump",
   stencil: false
 });
-renderer.shadowMap.enabled = false;
 renderer.toneMapping = THREE.NoToneMapping;
 
-// Detect software WebGL (SwiftShader / llvmpipe / WARP) so we immediately scale cleanly!
 let gpuName = "WebGL";
 let isSoftwareGpu = false;
 try {
@@ -53,16 +72,31 @@ try {
   }
 } catch {}
 
-let renderScale = isSoftwareGpu ? 0.55 : (vpW * vpH > 1440 * 900 ? 0.85 : 1.0);
-const applyRenderScale = () => {
+let qualityTier = isSoftwareGpu ? "LOW" : "HIGH"; // HIGH | MED | LOW
+let renderScale = isSoftwareGpu ? 0.55 : Math.min(window.devicePixelRatio || 1, 1.15);
+
+const applyGraphicsQuality = () => {
+  if (qualityTier === "HIGH") {
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderScale = Math.min(window.devicePixelRatio || 1, 1.15);
+  } else if (qualityTier === "MED") {
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderScale = 0.75;
+  } else {
+    renderer.shadowMap.enabled = false;
+    renderScale = 0.55;
+  }
+  renderer.shadowMap.needsUpdate = true;
   renderer.setPixelRatio(renderScale);
   renderer.setSize(vpW, vpH, false);
 };
-applyRenderScale();
+applyGraphicsQuality();
 stageEl.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(32, vpW / vpH, 0.5, 90);
+const camera = new THREE.PerspectiveCamera(32, vpW / vpH, 0.5, 95);
 const camPosCur = new THREE.Vector3(0.4, 2.75, 5.4);
 const camLookCur = new THREE.Vector3(0, 1.12, 0);
 const camPosGoal = camPosCur.clone();
@@ -84,26 +118,37 @@ let enemyRigs = [];
 
 // ===== GAME STATE =====
 const state = {
-  mode: "FORGE",        // FORGE | COMBAT | SPOILS | END
+  mode: "FORGE",        // FORGE | MAP | COMBAT | SHOP | SHRINE | SPOILS | END
   forgeTab: "FATE",     // FATE | CUSTOM
-  floorIdx: 0,
+  currentFloorIdx: 0,   // 0..5 (Floors 1..6)
+  activeNode: null,
+  clearedNodes: {},     // { floorIdx: nodeId }
   turn: 1,
   shards: 0,
+  totalShardsEarned: 0,
+  enemiesSlain: 0,
   aether: 2,
-  maxAether: 6,
+  nextTurnAetherBonus: 0,
   basicUsed: false,
-  echoUsedThisTurn: false,
+  passiveUsedThisTurn: false,
+  prismUsedThisCombat: false,
+  lastAtkDmgType: null, // for Dual Harmony passive
   busy: false,
   inspected: { type: "hero", idx: 0 },
   armedSkillIdx: null,
-  hoverTarget: null,    // { type: "enemy" | "hero", idx }
+  hoverTarget: null,
+  relics: [],
+  shopStock: { relics: [], aspects: [], mendUsed: false, tier: "outpost" },
   hero: {
     name: "Kael",
     title: "Kiln-Bound",
-    hp: 150,
+    hp: 160,
     ward: 0,
     grit: 0,
     sanctuaryTurns: 0,
+    focusTurns: 0,
+    statuses: {}, // SUNDER, HEX
+    temper: { atk: 0, mag: 0, armor: 0, mr: 0 },
     loadout: {
       mask: MASKS[0],
       weapon: WEAPONS[0],
@@ -115,19 +160,27 @@ const state = {
   enemies: []
 };
 
-// ===== DERIVED STATS & HELPERS =====
+// ===== DERIVED STATS & RELIC HELPERS =====
+const hasRelic = (special) => state.relics.some(r => r.special === special);
+const getMaxAether = () => 6 + (hasRelic("aether_cap_2") ? 2 : 0);
+const getAetherPerTurn = () => hasRelic("aether_per_turn_3") ? 3 : 2;
+
 function getHeroStats() {
   const s = { ...HERO_BASE };
   const lo = state.hero.loadout;
-  [lo.mask, lo.weapon, lo.cloak, lo.armor, lo.gauntlets].forEach(asp => {
-    if (!asp?.stats) return;
-    if (asp.stats.maxHp) s.maxHp += asp.stats.maxHp;
-    if (asp.stats.atk) s.atk += asp.stats.atk;
-    if (asp.stats.mag) s.mag += asp.stats.mag;
-    if (asp.stats.armor) s.armor += asp.stats.armor;
-    if (asp.stats.mr) s.mr += asp.stats.mr;
-    if (asp.stats.crit) s.crit += asp.stats.crit;
-  });
+  const addStats = (st) => {
+    if (!st) return;
+    if (st.maxHp) s.maxHp += st.maxHp;
+    if (st.atk) s.atk += st.atk;
+    if (st.mag) s.mag += st.mag;
+    if (st.armor) s.armor += st.armor;
+    if (st.mr) s.mr += st.mr;
+    if (st.crit) s.crit += st.crit;
+  };
+  [lo.mask, lo.weapon, lo.cloak, lo.armor, lo.gauntlets].forEach(asp => addStats(asp?.stats));
+  state.relics.forEach(r => addStats(r.stats));
+  addStats(state.hero.temper);
+
   if (state.hero.grit > 0) {
     s.atk = Math.round(s.atk * (1 + state.hero.grit * 0.10));
     s.armor = Math.round(s.armor * (1 + state.hero.grit * 0.15));
@@ -136,6 +189,11 @@ function getHeroStats() {
     s.armor = Math.round(s.armor * 1.25);
     s.mr = Math.round(s.mr * 1.25);
   }
+  if (state.hero.focusTurns > 0) {
+    s.crit += 0.25;
+  }
+  if (state.hero.statuses.SUNDER) s.armor = Math.round(s.armor * 0.65);
+  if (state.hero.statuses.HEX) s.mr = Math.round(s.mr * 0.65);
   return s;
 }
 
@@ -145,27 +203,34 @@ function getHeroSkills() {
   if (lo.weapon) list.push({ slot: "WEAPON", aspect: lo.weapon, skill: lo.weapon.skill });
   if (lo.cloak) list.push({ slot: "CLOAK", aspect: lo.cloak, skill: lo.cloak.skill });
   if (lo.armor) list.push({ slot: "ARMOR", aspect: lo.armor, skill: lo.armor.skill });
-  else list.push({ slot: "ARMOR", locked: true, label: "ARMOR", hint: "Unlock after Floor 1 (2-Aether Heavy / AoE)" });
+  else list.push({ slot: "ARMOR", locked: true, label: "ARMOR", hint: "Forge from Combat Spoils, Shrines, or the Salt-Ledger Exchange (2-Aether Heavy/AoE)." });
   if (lo.gauntlets) list.push({ slot: "GAUNTLETS", aspect: lo.gauntlets, skill: lo.gauntlets.skill });
-  else list.push({ slot: "GAUNTLETS", locked: true, label: "GAUNTLETS", hint: "Unlock after Floor 1 (3-Aether Finisher)" });
+  else list.push({ slot: "GAUNTLETS", locked: true, label: "GAUNTLETS", hint: "Forge from Combat Spoils, Shrines, or the Salt-Ledger Exchange (3-Aether Finisher)." });
   return list;
 }
 
 function getEnemyDef(e) {
-  return {
-    armor: Math.round(e.armor * (e.statuses.SUNDER ? 0.65 : 1)),
-    mr: Math.round(e.mr * (e.statuses.HEX ? 0.65 : 1))
-  };
+  let armor = Math.round(e.armor * (e.statuses.SUNDER ? 0.65 : 1));
+  let mr = Math.round(e.mr * (e.statuses.HEX ? 0.65 : 1));
+  if (hasRelic("pen_25")) {
+    armor = Math.round(armor * 0.75);
+    mr = Math.round(mr * 0.75);
+  }
+  return { armor, mr };
 }
 
 function getEnemyIntentVal(e, it) {
-  if (it.type === "ward") return Math.round((e.armor + e.mr) * (it.amtRatio || 0.55));
+  if (it.type === "ward" || it.type === "wardAll" || it.type === "wardSelf") {
+    return Math.round((e.armor + e.mr) * (it.amtRatio || 0.55));
+  }
   return Math.round((e.atk || 20) * (it.mult || 1.0));
 }
 
 function formatEnemyIntent(e, it) {
   const val = getEnemyIntentVal(e, it);
-  if (it.type === "ward") return `🛡 +${val} ${it.label.replace(/^🛡\s*\+?/, "")}`;
+  if (it.type === "ward" || it.type === "wardAll" || it.type === "wardSelf") {
+    return `🛡 +${val} ${it.label.replace(/^🛡\s*\+?/, "")}`;
+  }
   return it.label.replace(/\d+%/, String(val));
 }
 
@@ -191,14 +256,24 @@ function getPreviewEnemy() {
   return state.enemies.find(e => e.hp > 0) || null;
 }
 
+function getScaleVal(st, scale) {
+  if (scale === "atk") return st.atk;
+  if (scale === "armor") return st.armor;
+  return st.mag;
+}
+
 function estSkillDmg(sk, e) {
   if (!e || !sk || sk.mult <= 0) return 0;
   const st = getHeroStats();
   const def = getEnemyDef(e);
-  let raw = (sk.scale === "atk" ? st.atk : st.mag) * sk.mult;
+  let raw = getScaleVal(st, sk.scale) * sk.mult;
+  if (hasRelic("aether_per_turn_3")) raw *= 1.20;
   if (state.hero.loadout.mask?.passive?.id === "toxic_catalyst") {
     const dotStacks = (e.statuses.POISON || 0) + (e.statuses.BLEED || 0) + (e.statuses.BURN || 0);
     raw *= (1 + Math.min(6, dotStacks) * 0.08);
+  }
+  if (state.hero.loadout.mask?.passive?.id === "dual_harmony" && state.lastAtkDmgType && sk.dmgType !== state.lastAtkDmgType && (sk.dmgType === "PHYS" || sk.dmgType === "MAGIC")) {
+    raw *= 1.25;
   }
   if (e.statuses.MARK || e.broken) raw *= 1.35;
   let dmg = raw;
@@ -311,16 +386,30 @@ document.addEventListener("click", (ev) => {
   }
 });
 
-// ===== HUD & FORGE UI =====
+// ===== OVERLAY & HUD MANAGEMENT =====
 const setToast = (msg) => { document.getElementById("toastBanner").textContent = msg; };
 
+function closeAllModals() {
+  ["mapOverlay", "shopOverlay", "shrineOverlay", "spoilsOverlay", "bagOverlay", "endOverlay"].forEach(id => {
+    document.getElementById(id).classList.remove("open");
+  });
+}
+
 function updateTopHud() {
-  document.getElementById("floorNum").textContent = state.mode === "FORGE" ? "VESSEL FORGE" : `FLOOR ${state.floorIdx + 1}`;
+  const floorLbl = state.mode === "FORGE"
+    ? "VESSEL FORGE"
+    : `FLOOR ${Math.min(6, state.currentFloorIdx + 1)} / 6`;
+  document.getElementById("floorNum").textContent = floorLbl;
   document.getElementById("saltNum").textContent = state.shards;
+  document.getElementById("bagCount").textContent = `RELICS ${state.relics.length}`;
+
   const centerHud = document.getElementById("combatCenterHud");
   const bottomHud = document.getElementById("combatBottomHud");
   const toast = document.getElementById("toastBanner");
   const forgeLayer = document.getElementById("forgeLayer");
+  const bagBtn = document.getElementById("bagBtn");
+
+  bagBtn.classList.toggle("hidden", state.mode === "FORGE");
 
   if (state.mode === "COMBAT") {
     centerHud.classList.remove("hidden");
@@ -332,11 +421,20 @@ function updateTopHud() {
     bottomHud.classList.add("hidden");
     toast.style.display = "none";
     tipEl.classList.remove("open");
-    if (state.mode === "FORGE") forgeLayer.classList.add("open");
-    else forgeLayer.classList.remove("open");
+    forgeLayer.classList.toggle("open", state.mode === "FORGE");
   }
 }
 
+function addShards(amt) {
+  state.shards += amt;
+  state.totalShardsEarned += amt;
+  updateTopHud();
+  const pill = document.getElementById("saltPill");
+  pill.classList.add("bump");
+  setTimeout(() => pill.classList.remove("bump"), 180);
+}
+
+// ===== VESSEL FORGE (FATE-FORGED & KILN FORGE) =====
 function rollFateVessel(withVfx = true) {
   state.hero.name = pickRand(VESSEL_NAMES);
   state.hero.title = pickRand(VESSEL_TITLES);
@@ -361,21 +459,21 @@ function openForge() {
   state.busy = false;
   state.armedSkillIdx = null;
   state.hoverTarget = null;
-  state.floorIdx = 0;
+  state.currentFloorIdx = 0;
   state.shards = 0;
+  state.relics = [];
+  state.hero.temper = { atk: 0, mag: 0, armor: 0, mr: 0 };
   clearEnemies();
-
-  document.getElementById("spoilsOverlay").classList.remove("open");
-  document.getElementById("endOverlay").classList.remove("open");
+  closeAllModals();
   document.getElementById("unitPlatesLayer").innerHTML = "";
 
-  // Center the Vessel heroically on the kintsugi gold inlay circle for the Forge!
+  arena.setBiome(0);
   vesselRig.basePos.set(0, 0, 0);
   vesselRig.root.position.set(0, 0, 0);
   vesselRig.root.rotation.y = 0;
   vesselRig.setShieldVisible(false);
 
-  camPosGoal.set(0.15, 2.55, 5.6);
+  camPosGoal.set(0.15, 2.55, 5.65);
   camLookGoal.set(0, 1.15, 0);
 
   rollFateVessel(false);
@@ -385,6 +483,12 @@ function openForge() {
 function renderForge() {
   const lo = state.hero.loadout;
   const st = getHeroStats();
+  const hist = loadRunStats();
+
+  const histEl = document.getElementById("runHistoryStrip");
+  histEl.innerHTML = hist.runs > 0
+    ? `<span>RUNS <b>${hist.runs}</b></span><span>SUMMIT WINS <b>${hist.wins}</b></span><span>BEST FLOOR <b>${hist.bestFloor}/6</b></span>`
+    : `<span>6 Masks · 6 Weapons · 5 Cloaks · 16 Relics · 6-Floor Boss Climb</span>`;
 
   document.getElementById("modeFateBtn").classList.toggle("active", state.forgeTab === "FATE");
   document.getElementById("modeCustomBtn").classList.toggle("active", state.forgeTab === "CUSTOM");
@@ -407,7 +511,6 @@ function renderForge() {
     </div>
   `).join("");
 
-  // Custom pickers
   const renderPicker = (elId, items, cur, key) => {
     const el = document.getElementById(elId);
     el.innerHTML = "";
@@ -430,7 +533,6 @@ function renderForge() {
   renderPicker("weaponPicker", WEAPONS, lo.weapon, "weapon");
   renderPicker("cloakPicker", CLOAKS, lo.cloak, "cloak");
 
-  // Right-side Live Vessel Summary
   document.getElementById("summaryName").textContent = `${state.hero.name.toUpperCase()} · ${state.hero.title.toUpperCase()}`;
   document.getElementById("summaryStats").innerHTML = `
     <div class="fr-stat"><span>HP</span><b>${st.maxHp}</b></div>
@@ -456,6 +558,400 @@ function renderForge() {
   `;
 }
 
+// ===== BEGIN 6-FLOOR CLIMB & SPIRE MAP =====
+function beginClimb() {
+  state.currentFloorIdx = 0;
+  state.clearedNodes = {};
+  state.relics = [];
+  state.shards = 55;
+  state.totalShardsEarned = 55;
+  state.enemiesSlain = 0;
+  state.hero.loadout.armor = null;
+  state.hero.loadout.gauntlets = null;
+  state.hero.temper = { atk: 0, mag: 0, armor: 0, mr: 0 };
+  state.hero.statuses = {};
+  state.hero.grit = 0;
+  state.hero.sanctuaryTurns = 0;
+  state.hero.focusTurns = 0;
+  rebuildHeroRig(false);
+  const st = getHeroStats();
+  state.hero.hp = st.maxHp;
+  saveRunStats({ runs: loadRunStats().runs + 1, bestFloor: 1 });
+  openSpireMap();
+}
+
+function openSpireMap() {
+  state.mode = "MAP";
+  state.busy = false;
+  state.armedSkillIdx = null;
+  state.hoverTarget = null;
+  clearEnemies();
+  closeAllModals();
+  document.getElementById("unitPlatesLayer").innerHTML = "";
+  arena.setBiome(state.currentFloorIdx);
+
+  // Showcase Vessel on the terrace behind the Spire Chart
+  vesselRig.basePos.set(0, 0, 0);
+  vesselRig.root.position.set(0, 0, 0);
+  vesselRig.setShieldVisible(false);
+  camPosGoal.set(-2.2, 6.2, 9.6);
+  camLookGoal.set(0, 1.0, 0);
+
+  const st = getHeroStats();
+  const lo = state.hero.loadout;
+  const aspectCount = [lo.mask, lo.weapon, lo.cloak, lo.armor, lo.gauntlets].filter(Boolean).length;
+  document.getElementById("mapTitle").textContent = `FLOOR ${state.currentFloorIdx + 1} OF 6 · ${FLOORS[state.currentFloorIdx].biomeName.toUpperCase()}`;
+  document.getElementById("mapVesselStrip").innerHTML = `
+    <div class="mv-pill">HP <b style="color:${state.hero.hp < st.maxHp * 0.35 ? "var(--crimson)" : "var(--sage)"}">${Math.ceil(state.hero.hp)}/${st.maxHp}</b></div>
+    <div class="mv-pill">ASPECTS <b>${aspectCount}/5</b></div>
+    <div class="mv-pill">RELICS <b>${state.relics.length}</b></div>
+    <div class="mv-pill">◆ <b>${state.shards}</b></div>
+  `;
+
+  const list = document.getElementById("spireFloorsList");
+  list.innerHTML = "";
+  // Show Floor 6 (Summit Boss) at top down to Floor 1 at bottom!
+  [...FLOORS].reverse().forEach(fl => {
+    const fIdx = fl.floor - 1;
+    const isCur = fIdx === state.currentFloorIdx;
+    const isCleared = fIdx < state.currentFloorIdx;
+    const row = document.createElement("div");
+    row.className = `spire-row ${isCur ? "active" : isCleared ? "cleared" : "locked"}`;
+    row.innerHTML = `
+      <div class="sr-label">
+        <span class="sr-num">FLOOR ${fl.floor}${fl.floor === 6 ? " · BOSS" : ""}</span>
+        <span class="sr-bio">${fl.biomeName}</span>
+      </div>
+      <div class="sr-nodes"></div>
+    `;
+    const nodesWrap = row.querySelector(".sr-nodes");
+    fl.nodes.forEach(node => {
+      const wasChosen = state.clearedNodes[fIdx] === node.id;
+      const btn = document.createElement(isCur ? "button" : "div");
+      btn.className = `map-node type-${node.type}${isCur ? " clickable" : ""}`;
+      const ico = ICONS[node.type] || ICONS.combat;
+      btn.innerHTML = `
+        <div class="mn-ico">${ico}</div>
+        <div class="mn-info">
+          <div class="mn-title">${node.title}</div>
+          <div class="mn-sub">${node.subtitle}</div>
+        </div>
+        ${isCur ? `<span class="mn-cta">ENTER ▶</span>` : wasChosen ? `<span class="mn-done">✓ CLEARED</span>` : ""}
+      `;
+      if (isCur) {
+        btn.onclick = () => enterMapNode(node);
+      }
+      nodesWrap.appendChild(btn);
+    });
+    list.appendChild(row);
+  });
+
+  document.getElementById("mapOverlay").classList.add("open");
+  updateTopHud();
+}
+
+function enterMapNode(node) {
+  SFX.ui();
+  state.activeNode = node;
+  saveRunStats({ bestFloor: state.currentFloorIdx + 1 });
+  if (node.type === "shop") openShop(node);
+  else if (node.type === "shrine") openShrine(node);
+  else startCombatNode(node);
+}
+
+// ===== SALT-LEDGER GUILD EXCHANGE (SHOP) =====
+function rollShopStock(tier) {
+  const ownedIds = new Set(state.relics.map(r => r.id));
+  const avail = RELICS.filter(r => !ownedIds.has(r.id));
+  const byR = (rar) => shuffle(avail.filter(r => r.rarity === rar));
+
+  const picked = [];
+  const take = (arr, n) => {
+    for (let i = 0; i < n && arr.length; i++) picked.push(arr.pop());
+  };
+  const cPool = byR("common"), rPool = byR("rare"), ePool = byR("epic"), uPool = byR("unique");
+  if (tier === "grand") {
+    take(uPool, 1); take(ePool, 2); take(rPool, 2); take(cPool, 1);
+  } else {
+    take(cPool, 3); take(rPool, 2); take(ePool, 1);
+  }
+  const rest = shuffle(avail.filter(r => !picked.includes(r)));
+  while (picked.length < 6 && rest.length) picked.push(rest.pop());
+
+  // Aspect Anvil: always offer missing Armor / Gauntlets first so player can complete their 3D kit!
+  const lo = state.hero.loadout;
+  const aspectOffers = [];
+  if (!lo.armor) {
+    const a = pickRand(ARMORS);
+    aspectOffers.push({ slot: "armor", label: "ARMOR · 2-AETHER SKILL", item: a, price: a.price || 115 });
+  }
+  if (!lo.gauntlets) {
+    const g = pickRand(GAUNTLETS);
+    aspectOffers.push({ slot: "gauntlets", label: "GAUNTLETS · 3-AETHER FINISHER", item: g, price: g.price || 145 });
+  }
+  const extraPools = [
+    ...ARMORS.filter(a => a.id !== lo.armor?.id).map(a => ({ slot: "armor", label: "ARMOR · 2-AETHER SKILL", item: a, price: a.price || 115 })),
+    ...GAUNTLETS.filter(g => g.id !== lo.gauntlets?.id).map(g => ({ slot: "gauntlets", label: "GAUNTLETS · 3-AETHER FINISHER", item: g, price: g.price || 145 })),
+    ...WEAPONS.filter(w => w.id !== lo.weapon?.id).map(w => ({ slot: "weapon", label: "WEAPON · FREE BASIC", item: w, price: 95 })),
+    ...CLOAKS.filter(c => c.id !== lo.cloak?.id).map(c => ({ slot: "cloak", label: "CLOAK · 1-AETHER UTILITY", item: c, price: 90 }))
+  ];
+  const extras = shuffle(extraPools).filter(x => !aspectOffers.some(o => o.item.id === x.item.id));
+  while (aspectOffers.length < 3 && extras.length) aspectOffers.push(extras.pop());
+
+  state.shopStock = {
+    tier,
+    mendUsed: false,
+    relics: picked.map(r => ({ relic: r, sold: false })),
+    aspects: aspectOffers.map(a => ({ ...a, sold: false }))
+  };
+}
+
+function openShop(node) {
+  state.mode = "SHOP";
+  closeAllModals();
+  rollShopStock(node.tier || "outpost");
+  document.getElementById("shopKicker").textContent = node.tier === "grand" ? "FLOOR 4 · GRAND GUILD VAULT" : "FLOOR 2 · SALT-LEDGER OUTPOST";
+  document.getElementById("shopTitle").textContent = node.title.toUpperCase();
+  renderShop();
+  document.getElementById("shopOverlay").classList.add("open");
+  updateTopHud();
+}
+
+function renderShop() {
+  const st = getHeroStats();
+  document.getElementById("shopWallet").textContent = `◆ ${state.shards}`;
+  const mendBtn = document.getElementById("shopMendBtn");
+  const needHeal = state.hero.hp < st.maxHp;
+  mendBtn.textContent = state.shopStock.mendUsed ? "MENDED ✓" : `MEND +45% HP (40 ◆)`;
+  mendBtn.disabled = state.shopStock.mendUsed || !needHeal || state.shards < 40;
+  document.getElementById("shopRerollBtn").disabled = state.shards < 35;
+
+  const rCol = { common: "var(--r-common)", rare: "var(--r-rare)", epic: "var(--r-epic)", unique: "var(--r-unique)" };
+  const rg = document.getElementById("shopRelicsGrid");
+  rg.innerHTML = "";
+  state.shopStock.relics.forEach(slot => {
+    const r = slot.relic;
+    const card = document.createElement("div");
+    card.className = `shop-card r-${r.rarity}${slot.sold ? " sold" : ""}`;
+    card.innerHTML = `
+      <div class="sc-head">
+        <div class="sc-ico" style="color:${rCol[r.rarity]}">${ICONS[r.icon] || ICONS.relic}</div>
+        <div>
+          <div class="sc-rarity" style="color:${rCol[r.rarity]}">${r.rarity}</div>
+          <div class="sc-name">${r.name}</div>
+        </div>
+      </div>
+      <div class="sc-desc">${formatRichText(r.desc)}</div>
+      <div class="sc-foot">
+        <span class="sc-price">◆ ${r.price}</span>
+        <button class="sc-buy-btn" ${slot.sold || state.shards < r.price ? "disabled" : ""}>${slot.sold ? "ACQUIRED" : "BUY RELIC"}</button>
+      </div>
+    `;
+    const btn = card.querySelector(".sc-buy-btn");
+    btn.onclick = () => {
+      if (slot.sold || state.shards < r.price) return;
+      state.shards -= r.price;
+      slot.sold = true;
+      const oldMax = getHeroStats().maxHp;
+      state.relics.push(r);
+      const newMax = getHeroStats().maxHp;
+      if (newMax > oldMax) state.hero.hp += (newMax - oldMax);
+      SFX.forge();
+      updateTopHud();
+      renderShop();
+    };
+    rg.appendChild(card);
+  });
+
+  const ag = document.getElementById("shopAspectsGrid");
+  ag.innerHTML = "";
+  const statLbl = { maxHp: "HP", atk: "ATK", mag: "MAG", armor: "ARM", mr: "MR", crit: "CRIT" };
+  state.shopStock.aspects.forEach(offer => {
+    const it = offer.item;
+    const card = document.createElement("div");
+    card.className = `shop-card r-rare${offer.sold ? " sold" : ""}`;
+    const tags = Object.entries(it.stats || {}).map(([k, v]) => `<span class="sp-stat">+${k === "crit" ? Math.round(v * 100) + "%" : v} ${statLbl[k]}</span>`).join("");
+    const skillText = it.skill ? `<b style="color:var(--porcelain)">${it.skill.name}:</b> ${formatRichText(it.skill.desc)}` : "";
+    card.innerHTML = `
+      <div class="sc-head">
+        <div class="sc-ico">${ICONS[it.icon] || ICONS.armor}</div>
+        <div>
+          <div class="sc-rarity" style="color:var(--gold)">${offer.label}</div>
+          <div class="sc-name">${it.name}</div>
+        </div>
+      </div>
+      <div class="sp-stats">${tags}</div>
+      <div class="sc-desc">${skillText}</div>
+      <div class="sc-foot">
+        <span class="sc-price">◆ ${offer.price}</span>
+        <button class="sc-buy-btn" ${offer.sold || state.shards < offer.price ? "disabled" : ""}>${offer.sold ? "FORGED ✓" : "FORGE ONTO 3D HERO"}</button>
+      </div>
+    `;
+    card.querySelector(".sc-buy-btn").onclick = () => {
+      if (offer.sold || state.shards < offer.price) return;
+      state.shards -= offer.price;
+      offer.sold = true;
+      const oldMax = getHeroStats().maxHp;
+      state.hero.loadout[offer.slot] = it;
+      const newMax = getHeroStats().maxHp;
+      state.hero.hp = Math.min(newMax, state.hero.hp + Math.max(0, newMax - oldMax));
+      rebuildHeroRig(true);
+      updateTopHud();
+      renderShop();
+    };
+    ag.appendChild(card);
+  });
+}
+
+function leaveShop() {
+  SFX.ui();
+  state.clearedNodes[state.currentFloorIdx] = state.activeNode.id;
+  state.currentFloorIdx++;
+  openSpireMap();
+}
+
+// ===== QUIET CAIRN SHRINE =====
+function openShrine(node) {
+  state.mode = "SHRINE";
+  closeAllModals();
+  const st = getHeroStats();
+  document.getElementById("shrineTitle").textContent = node.title.toUpperCase();
+  const grid = document.getElementById("shrineGrid");
+  grid.innerHTML = "";
+
+  const finishShrine = () => {
+    state.clearedNodes[state.currentFloorIdx] = node.id;
+    state.currentFloorIdx++;
+    openSpireMap();
+  };
+
+  const healAmt = Math.round(st.maxHp * 0.55);
+  const choices = [
+    {
+      slot: "RESTORATION",
+      name: "Mend Porcelain Vessel",
+      stats: [`+${healAmt} HP`],
+      desc: `Restore 55% of your Max HP (${Math.ceil(state.hero.hp)} → ${Math.min(st.maxHp, Math.ceil(state.hero.hp + healAmt))}/${st.maxHp}).`,
+      cta: "MEND & CONTINUE ▶",
+      onPick: () => {
+        state.hero.hp = Math.min(st.maxHp, state.hero.hp + healAmt);
+        SFX.buff();
+        finishShrine();
+      }
+    },
+    {
+      slot: "KILN TEMPERING",
+      name: "Gild Your Frame",
+      stats: ["+5 ATK", "+5 MAG", "+6 ARM", "+6 MR"],
+      desc: "Permanently temper your Vessel's stats for the rest of this climb.",
+      cta: "TEMPER & CONTINUE ▶",
+      onPick: () => {
+        state.hero.temper.atk += 5;
+        state.hero.temper.mag += 5;
+        state.hero.temper.armor += 6;
+        state.hero.temper.mr += 6;
+        SFX.forge();
+        finishShrine();
+      }
+    },
+    {
+      slot: "SALTGLASS VEIN",
+      name: "Harvest Raw Saltglass",
+      stats: ["+140 ◆"],
+      desc: "Shatter an untouched crystalline vein to fund Rare, Epic, or Unique Relics.",
+      cta: "HARVEST & CONTINUE ▶",
+      onPick: () => {
+        addShards(140);
+        SFX.forge();
+        finishShrine();
+      }
+    }
+  ];
+
+  if (!state.hero.loadout.armor || !state.hero.loadout.gauntlets) {
+    const missingSlot = !state.hero.loadout.armor ? "armor" : "gauntlets";
+    choices.push({
+      slot: "FORGE MISSING ASPECT",
+      name: missingSlot === "armor" ? "Awaken Armor Aspect" : "Awaken Gauntlet Aspect",
+      stats: ["FREE 3D ASPECT"],
+      desc: `Draft and forge a free ${missingSlot.toUpperCase()} Aspect directly onto your 3D Vessel!`,
+      cta: "DRAFT ASPECT ▶",
+      onPick: () => {
+        SFX.forge();
+        openSpoilsModal("aspect");
+      }
+    });
+  }
+
+  choices.forEach(ch => {
+    const c = document.createElement("button");
+    c.className = "spoil-card";
+    c.innerHTML = `
+      <div class="sp-slot">${ch.slot}</div>
+      <div class="sp-name">${ch.name}</div>
+      <div class="sp-stats">${ch.stats.map(s => `<span class="sp-stat">${s}</span>`).join("")}</div>
+      <div class="sp-skill">${formatRichText(ch.desc)}</div>
+      <div class="sp-cta">${ch.cta}</div>
+    `;
+    c.onclick = ch.onPick;
+    grid.appendChild(c);
+  });
+
+  document.getElementById("shrineOverlay").classList.add("open");
+  updateTopHud();
+}
+
+// ===== VESSEL LOADOUT & RELICS BAG MODAL =====
+function openBagModal() {
+  SFX.ui();
+  const st = getHeroStats();
+  const lo = state.hero.loadout;
+  document.getElementById("bagTitle").textContent = `${state.hero.name.toUpperCase()} · ${state.hero.title.toUpperCase()}`;
+  document.getElementById("bagStatsBar").innerHTML = `
+    <div class="fr-stat"><span>HP</span><b>${Math.ceil(state.hero.hp)}/${st.maxHp}</b></div>
+    <div class="fr-stat"><span>ATK</span><b style="color:var(--c-phys)">${st.atk}</b></div>
+    <div class="fr-stat"><span>MAG</span><b style="color:var(--c-magic)">${st.mag}</b></div>
+    <div class="fr-stat"><span>ARM</span><b style="color:var(--c-sunder)">${st.armor}</b></div>
+    <div class="fr-stat"><span>MR</span><b style="color:var(--c-magic)">${st.mr}</b></div>
+    <div class="fr-stat"><span>CRIT</span><b>${Math.round(st.crit * 100)}%</b></div>
+    <div class="fr-stat"><span>AETHER</span><b style="color:var(--gold-bright)">+${getAetherPerTurn()}/t (Max ${getMaxAether()})</b></div>
+  `;
+
+  const ag = document.getElementById("bagAspectsGrid");
+  ag.innerHTML = [
+    { lbl: "MASK", it: lo.mask },
+    { lbl: "WEAPON", it: lo.weapon },
+    { lbl: "CLOAK", it: lo.cloak },
+    { lbl: "ARMOR", it: lo.armor },
+    { lbl: "GAUNTLETS", it: lo.gauntlets }
+  ].map(s => `
+    <div class="fate-row" style="flex-direction:column;align-items:flex-start;gap:4px">
+      <div class="fate-slot">${s.lbl}</div>
+      <div class="fate-val">${s.it ? s.it.name : "Locked Slot"}</div>
+      <div class="fate-hint">${s.it ? (s.it.passive?.name || s.it.skill?.name || s.it.subtitle) : "Forge on climb"}</div>
+    </div>
+  `).join("");
+
+  const rg = document.getElementById("bagRelicsGrid");
+  const rCol = { common: "var(--r-common)", rare: "var(--r-rare)", epic: "var(--r-epic)", unique: "var(--r-unique)" };
+  rg.innerHTML = state.relics.length
+    ? state.relics.map(r => `
+      <div class="shop-card r-${r.rarity}" style="padding:9px">
+        <div class="sc-head">
+          <div class="sc-ico" style="color:${rCol[r.rarity]}">${ICONS[r.icon] || ICONS.relic}</div>
+          <div>
+            <div class="sc-rarity" style="color:${rCol[r.rarity]}">${r.rarity}</div>
+            <div class="sc-name" style="font-size:12px">${r.name}</div>
+          </div>
+        </div>
+        <div class="sc-desc" style="font-size:10.5px">${formatRichText(r.desc)}</div>
+      </div>
+    `).join("")
+    : `<div class="ws-empty">No Salt-Ledger Relics yet — visit the Salt-Ledger Exchange or defeat Elites!</div>`;
+
+  document.getElementById("bagOverlay").classList.add("open");
+}
+
 // ===== COMBAT SETUP & 3D POSITIONING =====
 function clearEnemies() {
   enemyRigs.forEach(rig => scene.remove(rig.root));
@@ -463,75 +959,86 @@ function clearEnemies() {
   state.enemies = [];
 }
 
-function getEnemySlotPos(idx, count) {
-  if (count === 1) return new THREE.Vector3(2.5, 0, 0.2);
-  if (count === 2) return idx === 0 ? new THREE.Vector3(2.1, 0, -1.05) : new THREE.Vector3(2.85, 0, 1.35);
+function getEnemySlotPos(idx, count, rigType) {
+  if (count === 1) return new THREE.Vector3(2.45, 0, 0.15);
+  if (count === 2) {
+    if (rigType === "sovereign" && idx === 0) return new THREE.Vector3(2.4, 0, -0.55);
+    return idx === 0 ? new THREE.Vector3(2.05, 0, -1.1) : new THREE.Vector3(2.9, 0, 1.45);
+  }
   const pts = [
-    new THREE.Vector3(1.9, 0, -1.55),
-    new THREE.Vector3(3.1, 0, 0.2),
-    new THREE.Vector3(2.15, 0, 1.85)
+    new THREE.Vector3(1.85, 0, -1.65),
+    new THREE.Vector3(3.15, 0, 0.15),
+    new THREE.Vector3(2.1, 0, 1.9)
   ];
   return pts[idx] || new THREE.Vector3(2.5, 0, 0);
 }
 
-function startFloor(floorIdx) {
+function startCombatNode(node) {
   state.mode = "COMBAT";
-  state.floorIdx = floorIdx;
-  const wave = FLOOR_WAVES[Math.min(floorIdx, FLOOR_WAVES.length - 1)];
-
-  document.getElementById("spoilsOverlay").classList.remove("open");
-  document.getElementById("endOverlay").classList.remove("open");
-
+  closeAllModals();
   clearEnemies();
+  arena.setBiome(state.currentFloorIdx);
+
   const st = getHeroStats();
-  state.hero.hp = st.maxHp;
-  state.hero.ward = state.hero.loadout.mask?.passive?.id === "vigil_ward" ? Math.round(st.maxHp * 0.20) : 0;
+  state.hero.hp = Math.min(st.maxHp, Math.max(1, state.hero.hp));
+  let startWard = 0;
+  if (state.hero.loadout.mask?.passive?.id === "vigil_ward") startWard += Math.round(st.maxHp * 0.22);
+  if (hasRelic("start_ward_18")) startWard += Math.round(st.maxHp * 0.18);
+  if (hasRelic("turn_ward_12")) startWard += Math.round(st.maxHp * 0.12);
+  state.hero.ward = startWard;
   state.hero.grit = 0;
   state.hero.sanctuaryTurns = 0;
+  state.hero.focusTurns = 0;
+  state.hero.statuses = {};
+  state.lastAtkDmgType = null;
+  state.prismUsedThisCombat = false;
+  state.nextTurnAetherBonus = 0;
 
-  // Position Hero on the left of the floating terrace, angled 3/4 toward camera & enemies!
-  vesselRig.basePos.set(-2.4, 0, 0.45);
+  vesselRig.basePos.set(-2.55, 0, 0.45);
   vesselRig.root.position.copy(vesselRig.basePos);
   vesselRig.root.rotation.y = Math.PI * 0.34;
   vesselRig.setShieldVisible(state.hero.ward > 0);
 
-  // Spawn Articulated 3D Enemies on the right!
-  wave.enemies.forEach((id, i) => {
+  node.enemies.forEach((id, i) => {
     const tpl = ENEMIES[id];
-    const sc = 1 + floorIdx * 0.14;
-    const maxHp = Math.round(tpl.maxHp * sc);
-    const atk = Math.round(tpl.atk * (1 + floorIdx * 0.08));
+    const maxHp = Math.round(tpl.maxHp * (node.scaleHp || 1));
+    const atk = Math.round(tpl.atk * (node.scaleAtk || 1));
     const enemy = {
       ...tpl, hp: maxHp, maxHp, atk, maxPoise: tpl.poise,
-      ward: 0, broken: false, harvested: false,
+      ward: 0, broken: false, phase2: false, harvested: false,
       statuses: {}, intentIdx: 0, intent: tpl.intents[0]
     };
     state.enemies.push(enemy);
 
     const rig = new EnemyRig(mats, tpl.rigType, i);
-    const pos = getEnemySlotPos(i, wave.enemies.length);
+    const pos = getEnemySlotPos(i, node.enemies.length, tpl.rigType);
     rig.basePos.copy(pos);
     rig.root.position.copy(pos);
     rig.root.rotation.y = -Math.PI * 0.58;
     scene.add(rig.root);
     enemyRigs.push(rig);
-    vfx.spawnRing(pos, "#e2b862", 1.8, 0.45);
+    vfx.spawnRing(pos, tpl.isBoss ? "#fae09e" : "#e2b862", tpl.isBoss ? 2.6 : 1.8, 0.5);
   });
 
-  // True Hades-style 3/4 Diamond Isometric Battle Camera!
-  camPosGoal.set(-3.4, 8.2, 10.6);
-  camLookGoal.set(0.25, 0.85, 0.1);
+  // Hades-angle 3/4 Diamond Isometric Camera (slightly wider on Boss Summit!)
+  if (node.type === "boss") {
+    camPosGoal.set(-3.7, 8.8, 11.4);
+    camLookGoal.set(0.35, 1.15, 0.05);
+  } else {
+    camPosGoal.set(-3.4, 8.2, 10.6);
+    camLookGoal.set(0.25, 0.85, 0.1);
+  }
 
   state.turn = 1;
-  state.aether = 2;
+  state.aether = Math.min(getMaxAether(), getAetherPerTurn() + (hasRelic("aether_cap_2") ? 1 : 0));
   state.basicUsed = false;
-  state.echoUsedThisTurn = false;
+  state.passiveUsedThisTurn = false;
   state.busy = false;
   state.armedSkillIdx = null;
   state.hoverTarget = null;
   state.inspected = { type: "hero", idx: 0 };
 
-  setToast(`${wave.name} — Click any 3D fighter to inspect stats, or click a skill then pick its target.`);
+  setToast(`Floor ${state.currentFloorIdx + 1}: ${node.title} — Click a skill then pick a target, or click any 3D fighter to inspect.`);
   updateTopHud();
   syncDock();
   syncUnitPlates();
@@ -550,7 +1057,7 @@ function cancelAim(silent = false) {
   state.armedSkillIdx = null;
   state.hoverTarget = null;
   if (!silent) SFX.ui();
-  setToast("Your Turn — Gain +2 Aether each turn. Click a skill to aim, or click any 3D fighter to inspect.");
+  setToast(`Your Turn — Gain +${getAetherPerTurn()} Aether each turn. Click a skill to aim, or click any 3D fighter to inspect.`);
   syncDock();
   syncUnitPlates();
 }
@@ -602,15 +1109,16 @@ function syncUnitWings() {
   if (state.inspected.type === "enemy") {
     const e = state.enemies[state.inspected.idx];
     const def = getEnemyDef(e);
+    const roleTag = e.isBoss ? (e.phase2 ? "BOSS · PHASE II" : "SUMMIT BOSS") : e.isElite ? "ELITE" : "ENEMY";
     statsPanel.className = "hud-wing stats-wing is-enemy";
-    statsPanel.style.borderLeftColor = "var(--crimson)";
+    statsPanel.style.borderLeftColor = e.isBoss ? "var(--gold-bright)" : "var(--crimson)";
     statusPanel.className = "hud-wing status-wing is-enemy";
-    statusPanel.style.borderRightColor = "var(--crimson)";
+    statusPanel.style.borderRightColor = e.isBoss ? "var(--gold-bright)" : "var(--crimson)";
 
     statsPanel.innerHTML = `
       <div class="wing-head">
-        <span class="wing-name" style="color:var(--crimson)">${e.name}</span>
-        <span class="wing-role" style="color:var(--crimson)">ENEMY</span>
+        <span class="wing-name" style="color:${e.isBoss ? "var(--gold-bright)" : "var(--crimson)"}">${e.name}</span>
+        <span class="wing-role" style="color:${e.isBoss ? "var(--gold)" : "var(--crimson)"}">${roleTag}</span>
       </div>
       <div class="wing-stats-grid">
         <div class="ws-cell"><span>HP</span><b>${Math.ceil(e.hp)}/${e.maxHp}</b></div>
@@ -625,11 +1133,12 @@ function syncUnitWings() {
       el.onclick = (ev) => { ev.stopPropagation(); openCodex(el.dataset.wkw, { unit: e, effArmor: def.armor, effMr: def.mr }); };
     });
 
-    const ic = e.broken ? "var(--c-poise)" : e.intent.dmgType === "MAGIC" ? "var(--c-magic)" : e.intent.type === "ward" ? "var(--c-shield)" : "var(--crimson)";
+    const isWard = e.intent.type === "ward" || e.intent.type === "wardAll" || e.intent.type === "wardSelf";
+    const ic = e.broken ? "var(--c-poise)" : e.intent.dmgType === "MAGIC" ? "var(--c-magic)" : isWard ? "var(--c-shield)" : "var(--crimson)";
     statusPanel.innerHTML = `
       <div class="wing-head">
         <span class="wing-name">STATUSES</span>
-        <span class="wing-role" style="color:var(--crimson)">${e.name}</span>
+        <span class="wing-role" style="color:${e.isBoss ? "var(--gold)" : "var(--crimson)"}">${e.name}</span>
       </div>
       <div class="wing-status-list" id="wingStatusList"></div>
       <div class="ws-note">
@@ -639,6 +1148,13 @@ function syncUnitWings() {
     `;
     const list = statusPanel.querySelector("#wingStatusList");
     let count = 0;
+    if (e.phase2) {
+      count++;
+      const b = document.createElement("button");
+      b.className = "ws-pill"; b.style.color = "var(--gold-bright)"; b.style.borderColor = "var(--gold-bright)";
+      b.innerHTML = `SHATTERED CROWN <span class="ws-sub">+20% ATK</span>`;
+      list.appendChild(b);
+    }
     if (e.broken) {
       count++;
       const b = document.createElement("button");
@@ -690,8 +1206,8 @@ function syncUnitWings() {
       <div class="ws-cell"><span>HP</span><b>${Math.ceil(state.hero.hp)}/${st.maxHp}</b></div>
       <div class="ws-cell clickable" data-wkw="PHYSICAL"><span>ATK</span><b style="color:var(--c-phys)">${st.atk}</b></div>
       <div class="ws-cell clickable" data-wkw="MAGIC"><span>MAG</span><b style="color:var(--c-magic)">${st.mag}</b></div>
-      <div class="ws-cell clickable" data-wkw="ARMOR"><span>ARM</span><b style="color:var(--c-sunder)">${st.armor}</b></div>
-      <div class="ws-cell clickable" data-wkw="MR"><span>MR</span><b style="color:var(--c-magic)">${st.mr}</b></div>
+      <div class="ws-cell clickable" data-wkw="ARMOR"><span>ARM</span><b style="color:${state.hero.statuses.SUNDER ? "var(--crimson)" : "var(--c-sunder)"}">${st.armor}</b></div>
+      <div class="ws-cell clickable" data-wkw="MR"><span>MR</span><b style="color:${state.hero.statuses.HEX ? "var(--c-hex)" : "var(--c-magic)"}">${st.mr}</b></div>
       <div class="ws-cell"><span>CRIT</span><b>${Math.round(st.crit * 100)}%</b></div>
     </div>
   `;
@@ -736,30 +1252,47 @@ function syncUnitWings() {
     b.onclick = (ev) => { ev.stopPropagation(); openCodex("ARMOR", { unit: { name: state.hero.name }, effArmor: st.armor, effMr: st.mr }); };
     list.appendChild(b);
   }
-  if (!count) list.innerHTML = `<span class="ws-empty">No active buffs</span>`;
+  if (state.hero.focusTurns > 0) {
+    count++;
+    const b = document.createElement("button");
+    b.className = "ws-pill"; b.style.color = "var(--gold-bright)"; b.style.borderColor = "var(--gold-bright)";
+    b.innerHTML = `FOCUS <span class="ws-sub">+25% CRIT · ${state.hero.focusTurns}t</span>`;
+    list.appendChild(b);
+  }
+  Object.entries(state.hero.statuses).forEach(([k, v]) => {
+    if (!v) return;
+    count++;
+    const entry = CODEX[k];
+    const b = document.createElement("button");
+    b.className = "ws-pill"; b.style.color = entry?.color || "var(--crimson)"; b.style.borderColor = entry?.color || "var(--crimson)";
+    b.innerHTML = `${k} <span class="ws-sub">${v}t</span>`;
+    b.onclick = (ev) => { ev.stopPropagation(); openCodex(k, { unit: { name: state.hero.name, armor: st.armor, mr: st.mr }, effArmor: st.armor, effMr: st.mr }); };
+    list.appendChild(b);
+  });
+  if (!count) list.innerHTML = `<span class="ws-empty">No active buffs or debuffs</span>`;
 }
 
 function syncDock() {
   updateTopHud();
   if (state.mode !== "COMBAT") return;
 
+  const maxAe = getMaxAether();
   const ab = document.getElementById("aetherBar");
   ab.innerHTML = "";
-  for (let i = 0; i < state.maxAether; i++) {
+  for (let i = 0; i < maxAe; i++) {
     const pip = document.createElement("div");
     pip.className = `a-pip ${i < state.aether ? "on" : ""}`;
     ab.appendChild(pip);
   }
   const txt = document.createElement("span");
   txt.className = "a-txt";
-  txt.textContent = `${state.aether}/${state.maxAether}`;
+  txt.textContent = `${state.aether}/${maxAe}`;
   const gain = document.createElement("span");
   gain.className = "a-gain";
-  gain.textContent = "(+2/t)";
+  gain.textContent = `(+${getAetherPerTurn()}/t)`;
   ab.append(txt, gain);
   document.getElementById("turnTag").textContent = `TURN ${state.turn}`;
 
-  // Aiming banner
   const armed = getArmedEntry();
   const aimEl = document.getElementById("aimBanner");
   if (armed) {
@@ -780,7 +1313,6 @@ function syncDock() {
     aimEl.innerHTML = "";
   }
 
-  // Vessel crest badge (clicking inspects hero & shows passive!)
   const lo = state.hero.loadout;
   const vb = document.getElementById("vesselBadge");
   vb.innerHTML = `
@@ -791,7 +1323,6 @@ function syncDock() {
   vb.onmouseenter = () => showTip(`Passive: ${lo.mask.passive.name}`, lo.mask.name.toUpperCase(), "var(--gold)", lo.mask.passive.desc);
   vb.onmouseleave = scheduleHideTip;
 
-  // 4 Aspect Skill Tiles (Weapon Basic, Cloak Utility, Armor Skill, Gauntlets Finisher)
   const sr = document.getElementById("skillsRow");
   sr.innerHTML = "";
   const tgt = getPreviewEnemy();
@@ -827,6 +1358,7 @@ function syncDock() {
     else if (sk.meltsFrost && state.enemies.some(en => en.hp > 0 && en.statuses.FROST)) syn = "MELT";
     else if (sk.chainMult) syn = "CHAIN";
     else if (state.hero.grit >= 4 && sk.mult > 0) syn = "TRUE DMG";
+    else if (lo.mask.passive.id === "dual_harmony" && state.lastAtkDmgType && sk.dmgType !== state.lastAtkDmgType && (sk.dmgType === "PHYS" || sk.dmgType === "MAGIC")) syn = "HARMONY";
 
     const est = estSkillDmg(sk, tgt);
     const valStr = isBasicUsed
@@ -857,7 +1389,7 @@ function syncDock() {
 
 // ===== 3D-PROJECTED UNIT PLATES & TARGET INDICATORS =====
 const platesLayer = document.getElementById("unitPlatesLayer");
-let trackedOverlays = []; // { el, getWorldPos, offsetY, minTop }
+let trackedOverlays = [];
 
 function syncUnitPlates() {
   platesLayer.innerHTML = "";
@@ -905,10 +1437,22 @@ function syncUnitPlates() {
     c.onclick = (ev) => { ev.stopPropagation(); openCodex("ARMOR", { unit: { name: state.hero.name }, effArmor: hst.armor, effMr: hst.mr }); };
     hChips.appendChild(c);
   }
+  if (state.hero.focusTurns > 0) {
+    const c = document.createElement("button");
+    c.className = "stat-chip"; c.style.color = "var(--gold-bright)"; c.textContent = `+25% CRIT`;
+    hChips.appendChild(c);
+  }
+  Object.entries(state.hero.statuses).forEach(([k, v]) => {
+    if (!v) return;
+    const entry = CODEX[k];
+    const c = document.createElement("button");
+    c.className = "stat-chip"; c.style.color = entry?.color || "var(--crimson)"; c.textContent = `${k} ${v}t`;
+    c.onclick = (ev) => { ev.stopPropagation(); openCodex(k, { unit: { name: state.hero.name, armor: hst.armor, mr: hst.mr }, effArmor: hst.armor, effMr: hst.mr }); };
+    hChips.appendChild(c);
+  });
   platesLayer.appendChild(hPlate);
   trackedOverlays.push({ el: hPlate, getWorldPos: () => vesselRig.root.position.clone(), offsetY: 16 });
 
-  // Hero SELF Target Indicator
   if (armed && armed.skill.target === "self") {
     const sk = armed.skill;
     const wardAmt = Math.round(Math.max(hst.mag, hst.armor) * (sk.selfWardBestRatio || 1));
@@ -923,7 +1467,6 @@ function syncUnitPlates() {
     trackedOverlays.push({ el: ind, getWorldPos: () => vesselRig.getHeadWorldPos(), offsetY: -16, minTop: 94 });
   }
 
-  // Enemy Plates, Intents & Target Indicators
   state.enemies.forEach((e, i) => {
     if (e.hp <= 0) return;
     const rig = enemyRigs[i];
@@ -958,13 +1501,13 @@ function syncUnitPlates() {
       ind.onmouseleave = () => { state.hoverTarget = null; };
       ind.onclick = (ev) => { ev.stopPropagation(); executeSkill(armed.idx, i); };
       platesLayer.appendChild(ind);
-      trackedOverlays.push({ el: ind, getWorldPos: () => rig.getHeadWorldPos(), offsetY: -40, minTop: 94 });
+      trackedOverlays.push({ el: ind, getWorldPos: () => rig.getHeadWorldPos(), offsetY: -40, minTop: 112 });
     }
 
-    // Intent Badge
     const intentEl = document.createElement("button");
     intentEl.className = `intent-badge${isAimingEnemies ? " dimmed" : ""}`;
-    const ic = e.broken ? "var(--c-poise)" : e.intent.dmgType === "MAGIC" ? "var(--c-magic)" : e.intent.type === "ward" ? "var(--c-shield)" : "var(--crimson)";
+    const isWard = e.intent.type === "ward" || e.intent.type === "wardAll" || e.intent.type === "wardSelf";
+    const ic = e.broken ? "var(--c-poise)" : e.intent.dmgType === "MAGIC" ? "var(--c-magic)" : isWard ? "var(--c-shield)" : "var(--crimson)";
     intentEl.style.borderColor = ic;
     intentEl.style.color = ic;
     intentEl.textContent = e.broken ? "POISE BROKEN · STUNNED" : formatEnemyIntent(e, e.intent);
@@ -972,21 +1515,20 @@ function syncUnitPlates() {
       ev.stopPropagation();
       if (isAimingEnemies) { executeSkill(armed.idx, i); return; }
       if (e.broken) openCodex("POISE", { unit: e });
-      else if (e.intent.type === "ward") openCodex("SHIELD", { unit: e });
+      else if (isWard) openCodex("SHIELD", { unit: e });
       else openCodex(e.intent.dmgType === "MAGIC" ? "MAGIC" : "PHYSICAL");
     };
     platesLayer.appendChild(intentEl);
-    trackedOverlays.push({ el: intentEl, getWorldPos: () => rig.getHeadWorldPos(), offsetY: -10, minTop: 72 });
+    trackedOverlays.push({ el: intentEl, getWorldPos: () => rig.getHeadWorldPos(), offsetY: -10, minTop: 98 });
 
-    // Unit Plate Below Enemy
     const plate = document.createElement("div");
     plate.className = "unit-plate";
     const hpPct = Math.max(0, (e.hp / e.maxHp) * 100);
     plate.innerHTML = `
-      <div class="up-hp-wrap ${e.ward > 0 ? "warded" : ""}">
-        <div class="up-hp-fill" style="width:${hpPct}%;background:var(--crimson)"></div>
+      <div class="up-hp-wrap ${e.isBoss ? "boss-bar" : ""} ${e.ward > 0 ? "warded" : ""}">
+        <div class="up-hp-fill" style="width:${hpPct}%;background:${e.isBoss ? "linear-gradient(90deg, #cf5b61, #e5b85c)" : "var(--crimson)"}"></div>
       </div>
-      <div class="up-hp-num">${Math.ceil(e.hp)}/${e.maxHp}${e.ward > 0 ? ` <span style="color:var(--c-shield)">+${Math.ceil(e.ward)}</span>` : ""}</div>
+      <div class="up-hp-num">${e.isBoss ? "👑 " : ""}${Math.ceil(e.hp)}/${e.maxHp}${e.ward > 0 ? ` <span style="color:var(--c-shield)">+${Math.ceil(e.ward)}</span>` : ""}</div>
       <div class="poise-row" title="Click to inspect POISE"></div>
       <div class="up-chips"></div>
     `;
@@ -1056,6 +1598,37 @@ function updateTrackedOverlayCoords() {
 }
 
 // ===== COMBAT RESOLUTION =====
+function triggerGildedDominance() {
+  if (state.hero.loadout.mask?.passive?.id !== "gilded_dominance" || state.passiveUsedThisTurn) return;
+  state.passiveUsedThisTurn = true;
+  state.aether = Math.min(getMaxAether(), state.aether + 1);
+  const st = getHeroStats();
+  const heal = Math.round(st.maxHp * 0.08);
+  state.hero.hp = Math.min(st.maxHp, state.hero.hp + heal);
+  spawnFloat(vesselRig.getHeadWorldPos(), `+1 AETHER / +${heal}`, "#f5d896", "SOVEREIGN VISAGE");
+}
+
+function checkBossPhase2(e, eIdx) {
+  if (!e.isBoss || e.phase2 || e.hp <= 0 || e.hp > e.maxHp * 0.5) return;
+  e.phase2 = true;
+  e.atk = Math.round(e.atk * 1.2);
+  const p2Ward = Math.round(e.maxHp * 0.15);
+  e.ward += p2Ward;
+  delete e.statuses.SUNDER;
+  delete e.statuses.HEX;
+  delete e.statuses.MARK;
+  const rig = enemyRigs[eIdx];
+  rig.setPhase2(true);
+  rig.syncStatusVisuals(e);
+  SFX.poiseBreak();
+  vfx.addShake(0.42);
+  vfx.addCameraPunch(rig.getCenterWorldPos(), 0.36);
+  vfx.spawnRing(rig.root.position, "#ff9e52", 3.8, 0.6);
+  vfx.spawnBurst(rig.getCenterWorldPos(), "#fae09e", 26, 6.0, 4.5);
+  spawnFloat(rig.getHeadWorldPos().add(new THREE.Vector3(0, 0.5, 0)), "PHASE II · SHATTERED CROWN", "#ff9e52", `+${p2Ward} 🛡 · +20% ATK`, true);
+  setToast("THE PALE SOVEREIGN enters PHASE II: SHATTERED CROWN (+20% ATK & Sovereign Shield)!");
+}
+
 function applyDamageToEnemy(e, eIdx, raw, dmgType, opts = {}) {
   if (e.hp <= 0) return 0;
   const st = getHeroStats();
@@ -1064,6 +1637,7 @@ function applyDamageToEnemy(e, eIdx, raw, dmgType, opts = {}) {
   const center = rig.getCenterWorldPos();
 
   let dmg = raw;
+  if (!opts.noCrit && hasRelic("aether_per_turn_3")) dmg *= 1.20;
   if (!opts.noCrit && state.hero.loadout.mask?.passive?.id === "toxic_catalyst") {
     const dotStacks = (e.statuses.POISON || 0) + (e.statuses.BLEED || 0) + (e.statuses.BURN || 0);
     dmg *= (1 + Math.min(6, dotStacks) * 0.08);
@@ -1075,13 +1649,25 @@ function applyDamageToEnemy(e, eIdx, raw, dmgType, opts = {}) {
   else if (dmgType === "MAGIC") dmg = mitigate(dmg, def.mr);
   dmg = Math.max(2, Math.round(dmg));
 
+  // Relic bonus TRUE DMG triggers (Gilded Executioner on Crit & Heart of the Kiln on every direct hit)
+  let bonusTrue = 0;
+  if (!opts.noCrit && isCrit && hasRelic("crit_true_30")) bonusTrue += Math.round(dmg * 0.30);
+  if (!opts.noCrit && dmgType !== "TRUE" && hasRelic("true_convert_25")) bonusTrue += Math.round(dmg * 0.25);
+
   let hpDmg = dmg;
   if (e.ward > 0 && dmgType !== "TRUE") {
     const abs = Math.min(e.ward, hpDmg);
     e.ward -= abs;
     hpDmg -= abs;
   }
-  e.hp = Math.max(0, e.hp - hpDmg);
+  e.hp = Math.max(0, e.hp - hpDmg - bonusTrue);
+
+  // Siphoning Seal Lifesteal
+  if (!opts.noCrit && hasRelic("lifesteal_18") && (hpDmg + bonusTrue) > 0) {
+    const ls = Math.max(1, Math.round((hpDmg + bonusTrue) * 0.18));
+    state.hero.hp = Math.min(st.maxHp, state.hero.hp + ls);
+  }
+  if (isCrit) triggerGildedDominance();
 
   const col = opts.color || (dmgType === "TRUE" ? "#f5eedb" : dmgType === "MAGIC" ? "#7ccfe0" : "#d47163");
   rig.playAnim("hit", 0.28);
@@ -1090,39 +1676,39 @@ function applyDamageToEnemy(e, eIdx, raw, dmgType, opts = {}) {
     SFX.trueDmg();
     vfx.addShake(0.24);
     vfx.spawnRing(rig.root.position, "#f5eedb", 2.4, 0.36);
-    vfx.spawnBurst(center, "#f5d896", 18, 5.2, 3.6);
+    vfx.spawnBurst(center, "#f5d896", 16, 5.2, 3.6);
   } else if (dmgType === "MAGIC") {
     if (opts.isLightning) SFX.lightning(); else SFX.magic(opts.heavy);
     vfx.addShake(opts.heavy || isCrit ? 0.2 : 0.1);
     vfx.spawnRing(rig.root.position, col, opts.heavy ? 2.4 : 1.7, 0.34);
-    vfx.spawnBurst(center, col, opts.heavy ? 18 : 11, 4.4, 3.2);
+    vfx.spawnBurst(center, col, opts.heavy ? 16 : 10, 4.4, 3.2);
   } else {
     SFX.phys(opts.heavy);
     vfx.addShake(opts.heavy || isCrit ? 0.22 : 0.11);
     vfx.spawnSlash(center, col, opts.heavy ? 1.55 : 1.15);
-    vfx.spawnBurst(center, col, opts.heavy ? 16 : 10, 4.2, 2.8);
+    vfx.spawnBurst(center, col, opts.heavy ? 15 : 10, 4.2, 2.8);
   }
 
   if (opts.heavy || isCrit || dmgType === "TRUE") vfx.addCameraPunch(center, 0.22);
 
-  const sub = opts.sub || (dmgType === "TRUE" ? "◆ TRUE DMG" : isCrit ? `${dmgType} CRIT` : dmgType);
-  spawnFloat(rig.getHeadWorldPos(), `-${dmg}`, col, sub, opts.big || isCrit || dmgType === "TRUE");
+  const totalShown = dmg + bonusTrue;
+  const sub = opts.sub || (dmgType === "TRUE" ? "◆ TRUE DMG" : isCrit ? `${dmgType} CRIT${bonusTrue ? " +◆" : ""}` : bonusTrue ? `${dmgType} +◆` : dmgType);
+  spawnFloat(rig.getHeadWorldPos(), `-${totalShown}`, col, sub, opts.big || isCrit || dmgType === "TRUE");
+
+  checkBossPhase2(e, eIdx);
 
   if (e.hp <= 0 && !e.harvested) {
     e.harvested = true;
-    state.shards += e.shards;
+    state.enemiesSlain++;
+    addShards(e.shards);
     rig.kill();
     vfx.spawnRing(rig.root.position, "#e8be6a", 2.8, 0.5);
-    vfx.spawnBurst(center, "#f2d68d", 24, 5.5, 4.2);
+    vfx.spawnBurst(center, "#f2d68d", 20, 5.5, 4.2);
     spawnFloat(rig.getHeadWorldPos().add(new THREE.Vector3(0, 0.45, 0)), `+${e.shards} ◆`, "#f5d896", "SALTGLASS", true);
-    const pill = document.getElementById("saltPill");
-    pill.classList.add("bump");
-    setTimeout(() => pill.classList.remove("bump"), 180);
-    updateTopHud();
   }
   rig.syncStatusVisuals(e);
   syncUnitPlates();
-  return dmg;
+  return totalShown;
 }
 
 function applyPoiseDamage(e, eIdx, amt) {
@@ -1135,10 +1721,15 @@ function applyPoiseDamage(e, eIdx, amt) {
     vfx.addShake(0.3);
     vfx.addCameraPunch(rig.getCenterWorldPos(), 0.32);
     vfx.spawnRing(rig.root.position, "#e8be6a", 2.9, 0.46);
-    vfx.spawnBurst(rig.getCenterWorldPos(), "#f2d68d", 22, 5.4, 3.8);
+    vfx.spawnBurst(rig.getCenterWorldPos(), "#f2d68d", 20, 5.4, 3.8);
     spawnFloat(rig.getHeadWorldPos().add(new THREE.Vector3(0, 0.35, 0)), "POISE BREAK", "#f5d896", "STUNNED", true);
     if (state.hero.loadout.mask?.passive?.id === "iron_grit") {
       state.hero.grit = Math.min(4, state.hero.grit + 1);
+    }
+    triggerGildedDominance();
+    if (hasRelic("poise_blast_95") && e.hp > 0) {
+      const st = getHeroStats();
+      applyDamageToEnemy(e, eIdx, Math.max(st.atk, st.mag) * 0.95, "TRUE", { sub: "POISE BELL", noCrit: true, big: true });
     }
     rig.syncStatusVisuals(e);
   }
@@ -1176,7 +1767,19 @@ async function executeSkill(skillIdx, targetIdx) {
   if (sk.kind === "BASIC") state.basicUsed = true;
   state.aether -= sk.cost;
 
+  // Echoing Prism Relic: refund +1 Aether on first 2+ Aether skill each combat
+  if (sk.cost >= 2 && hasRelic("heavy_refund_1") && !state.prismUsedThisCombat) {
+    state.prismUsedThisCombat = true;
+    state.aether = Math.min(getMaxAether(), state.aether + 1);
+    spawnFloat(vesselRig.getHeadWorldPos(), "+1 AETHER", "#b88fe0", "ECHOING PRISM");
+  }
+
   const st = getHeroStats();
+  const isHarmony = state.hero.loadout.mask?.passive?.id === "dual_harmony"
+    && state.lastAtkDmgType && sk.dmgType !== state.lastAtkDmgType
+    && (sk.dmgType === "PHYS" || sk.dmgType === "MAGIC");
+  if (sk.dmgType === "PHYS" || sk.dmgType === "MAGIC") state.lastAtkDmgType = sk.dmgType;
+
   setToast(`${state.hero.name}: ${sk.name}`);
   syncDock();
   syncUnitPlates();
@@ -1201,20 +1804,30 @@ async function executeSkill(skillIdx, targetIdx) {
       await triggerVigilSpark();
     }
   } else if (sk.target === "random") {
-    // 5 random lightning bolts across living enemies!
     const hits = sk.hits || 5;
-    vesselRig.playAnim("cast", 0.95);
+    const isPhysRand = sk.dmgType === "PHYS";
+    vesselRig.playAnim(isPhysRand ? "melee" : "cast", 0.95);
     await wait(140);
     for (let hi = 0; hi < hits; hi++) {
       const alive = state.enemies.map((e, i) => ({ e, i })).filter(x => x.e.hp > 0);
       if (!alive.length) break;
       const { e, i } = pickRand(alive);
       const rig = enemyRigs[i];
-      vfx.spawnLightning(vesselRig.getWeaponTipWorldPos(), rig.getCenterWorldPos(), "#84e4f7", 8, 0.26);
-      applyDamageToEnemy(e, i, (sk.scale === "atk" ? st.atk : st.mag) * sk.mult, sk.dmgType, {
-        isLightning: true, color: "#84e4f7", sub: `BOLT ${hi + 1}/${hits}`
+      if (!isPhysRand) {
+        vfx.spawnLightning(vesselRig.getWeaponTipWorldPos(), rig.getCenterWorldPos(), "#84e4f7", 8, 0.26);
+      } else {
+        vesselRig.playAnim("melee", 0.30, rig.root.position, hi);
+      }
+      applyDamageToEnemy(e, i, getScaleVal(st, sk.scale) * sk.mult * (isHarmony ? 1.25 : 1), sk.dmgType, {
+        isLightning: !isPhysRand,
+        color: isPhysRand ? "#69bd8e" : "#84e4f7",
+        sub: `${isPhysRand ? "STRIKE" : "BOLT"} ${hi + 1}/${hits}`
       });
       if (e.statuses.MARK) delete e.statuses.MARK;
+      if (e.hp > 0 && sk.applyPerHit) {
+        sk.applyPerHit.forEach(s => addEnemyStatus(e, s));
+        rig.syncStatusVisuals(e);
+      }
       if (e.hp > 0 && sk.poise) applyPoiseDamage(e, i, sk.poise);
       if (hi < hits - 1) await wait(145);
     }
@@ -1240,6 +1853,18 @@ async function executeSkill(skillIdx, targetIdx) {
       vfx.spawnRing(vesselRig.root.position, "#e8be6a", 2.1, 0.4);
       spawnFloat(vesselRig.getHeadWorldPos(), `+${sw} 🛡`, "#84b4d1", "SHIELD");
     }
+    if (sk.selfHealRatio) {
+      const healVal = Math.round(st.maxHp * sk.selfHealRatio);
+      state.hero.hp = Math.min(st.maxHp, state.hero.hp + healVal);
+      spawnFloat(vesselRig.getHeadWorldPos(), `+${healVal} HP`, "#82c9a2", "MEND");
+    }
+    if (sk.grantFocus) {
+      state.hero.focusTurns = sk.grantFocus;
+      spawnFloat(vesselRig.getHeadWorldPos(), "+25% CRIT", "#f5d896", "FOCUS");
+    }
+    if (sk.nextTurnAether) {
+      state.nextTurnAetherBonus += sk.nextTurnAether;
+    }
     if (sk.gainGrit) state.hero.grit = Math.min(4, state.hero.grit + sk.gainGrit);
 
     let gritTrigger = false;
@@ -1247,11 +1872,11 @@ async function executeSkill(skillIdx, targetIdx) {
 
     for (const { e, i } of targets) {
       const rig = enemyRigs[i];
-      const raw = (sk.scale === "atk" ? st.atk : st.mag) * sk.mult;
+      const raw = getScaleVal(st, sk.scale) * sk.mult * (isHarmony ? 1.25 : 1);
       const hits = sk.hits || 1;
       const wasEchoTarget = !!(e.statuses.HEX || e.statuses.FROST);
 
-      if (sk.dmgType === "PHYS" || sk.id === "iron_verdict") {
+      if (sk.dmgType === "PHYS" || sk.id === "iron_verdict" || sk.id === "gilded_bastion") {
         vesselRig.playAnim(sk.heavy ? "slam" : "melee", sk.heavy ? 0.62 : 0.46, rig.root.position, 0);
         await wait(sk.heavy ? 240 : 150);
       } else {
@@ -1269,7 +1894,7 @@ async function executeSkill(skillIdx, targetIdx) {
         if (e.statuses.MARK) delete e.statuses.MARK;
         if (e.hp > 0) {
           await wait(155);
-          applyDamageToEnemy(e, i, st.armor * sk.armorTrueRatio, "TRUE", { heavy: true, big: true, sub: "◆ 90% ARMOR" });
+          applyDamageToEnemy(e, i, st.armor * sk.armorTrueRatio, "TRUE", { heavy: true, big: true, sub: "◆ 95% ARMOR" });
         }
       } else if (sk.id === "pale_rift") {
         vfx.spawnBeam(vesselRig.getWeaponTipWorldPos(), rig.getCenterWorldPos(), "#f5eedb", 0.3);
@@ -1307,7 +1932,6 @@ async function executeSkill(skillIdx, targetIdx) {
         }
       }
 
-      // Lightning Rod CHAIN bounce to another living enemy!
       if (sk.chainMult) {
         const others = state.enemies.map((en, idx) => ({ en, idx })).filter(x => x.idx !== i && x.en.hp > 0);
         if (others.length) {
@@ -1318,25 +1942,28 @@ async function executeSkill(skillIdx, targetIdx) {
         }
       }
 
-      // SHATTER detonation on FROST!
       if (sk.shattersFrost && e.statuses.FROST && e.hp > 0) {
         delete e.statuses.FROST;
         await wait(145);
         SFX.shatter();
-        vfx.spawnBurst(rig.getCenterWorldPos(), "#88d6e8", 22, 5.8, 4.0);
+        vfx.spawnBurst(rig.getCenterWorldPos(), "#88d6e8", 20, 5.8, 4.0);
         applyDamageToEnemy(e, i, st.atk * 1.2, "TRUE", { heavy: true, big: true, sub: "◆ SHATTER" });
       }
 
-      // 4-Grit Bonus TRUE DMG!
       if (gritTrigger && e.hp > 0) {
         await wait(130);
         applyDamageToEnemy(e, i, raw * hits * 0.35, "TRUE", { big: true, sub: "◆ IRON GRIT" });
       }
 
-      // Crescent Halo-Mask Runic Echo Passive!
-      if (state.hero.loadout.mask?.passive?.id === "runic_echo" && wasEchoTarget && !state.echoUsedThisTurn && e.hp > 0) {
-        state.echoUsedThisTurn = true;
-        state.aether = Math.min(state.maxAether, state.aether + 1);
+      if (isHarmony && e.hp > 0) {
+        await wait(120);
+        vfx.spawnBeam(vesselRig.getHeadWorldPos(), rig.getCenterWorldPos(), "#f5d896", 0.24);
+        applyDamageToEnemy(e, i, Math.max(st.atk, st.mag) * 0.35, "TRUE", { sub: "DUAL HARMONY", noCrit: true });
+      }
+
+      if (state.hero.loadout.mask?.passive?.id === "runic_echo" && wasEchoTarget && !state.passiveUsedThisTurn && e.hp > 0) {
+        state.passiveUsedThisTurn = true;
+        state.aether = Math.min(getMaxAether(), state.aether + 1);
         await wait(130);
         vfx.spawnBeam(vesselRig.getHeadWorldPos(), rig.getCenterWorldPos(), "#f5d896", 0.25);
         applyDamageToEnemy(e, i, st.mag * 0.45, "TRUE", { sub: "ECHO +1 AETHER" });
@@ -1358,7 +1985,7 @@ async function executeSkill(skillIdx, targetIdx) {
   await wait(240);
 
   if (state.enemies.every(e => e.hp <= 0)) {
-    await handleFloorVictory();
+    await handleCombatVictory();
     return;
   }
 
@@ -1376,23 +2003,24 @@ async function runEnemyTurn() {
   syncUnitPlates();
 
   const hst = getHeroStats();
+  const dotMult = hasRelic("dot_35") ? 1.35 : 1.0;
 
-  // DoT Ticks (POISON = 25% ATK TRUE, BLEED = 35% ATK PHYS, BURN = 35% MAG MAGIC)
+  // DoT Ticks
   for (let i = 0; i < state.enemies.length; i++) {
     const e = state.enemies[i];
     if (e.hp <= 0) continue;
     if (e.statuses.POISON) {
       SFX.poison();
-      applyDamageToEnemy(e, i, hst.atk * 0.25 * e.statuses.POISON, "TRUE", { sub: "POISON", color: "#69bd8e", noCrit: true });
-      await wait(220);
+      applyDamageToEnemy(e, i, hst.atk * 0.25 * e.statuses.POISON * dotMult, "TRUE", { sub: "POISON", color: "#69bd8e", noCrit: true });
+      await wait(210);
     }
     if (e.hp > 0 && e.statuses.BLEED) {
-      applyDamageToEnemy(e, i, hst.atk * 0.35 * e.statuses.BLEED, "PHYS", { sub: "BLEED", color: "#cf5e63", noCrit: true });
-      await wait(220);
+      applyDamageToEnemy(e, i, hst.atk * 0.35 * e.statuses.BLEED * dotMult, "PHYS", { sub: "BLEED", color: "#cf5e63", noCrit: true });
+      await wait(210);
     }
     if (e.hp > 0 && e.statuses.BURN) {
-      applyDamageToEnemy(e, i, hst.mag * 0.35 * e.statuses.BURN, "MAGIC", { sub: "BURN", color: "#e3874f", noCrit: true });
-      await wait(220);
+      applyDamageToEnemy(e, i, hst.mag * 0.35 * e.statuses.BURN * dotMult, "MAGIC", { sub: "BURN", color: "#e3874f", noCrit: true });
+      await wait(210);
     }
     if (e.statuses.SUNDER) { e.statuses.SUNDER--; if (e.statuses.SUNDER <= 0) delete e.statuses.SUNDER; }
     if (e.statuses.HEX) { e.statuses.HEX--; if (e.statuses.HEX <= 0) delete e.statuses.HEX; }
@@ -1401,7 +2029,7 @@ async function runEnemyTurn() {
   syncUnitPlates();
 
   if (state.enemies.every(e => e.hp <= 0)) {
-    await handleFloorVictory();
+    await handleCombatVictory();
     return;
   }
 
@@ -1416,54 +2044,70 @@ async function runEnemyTurn() {
       rig.syncStatusVisuals(e);
       spawnFloat(rig.getHeadWorldPos(), "RECOVERED", "#9bc2db");
       syncUnitPlates();
-      await wait(320);
+      await wait(300);
     } else {
       const it = e.intent;
       const val = getEnemyIntentVal(e, it);
       setToast(`${e.name}: ${formatEnemyIntent(e, it)}`);
 
-      if (it.type === "ward") {
+      if (it.type === "ward" || it.type === "wardAll" || it.type === "wardSelf") {
         SFX.buff();
         rig.playAnim("attack", 0.45, rig.root.position);
-        state.enemies.forEach((al, ai) => {
-          if (al.hp <= 0) return;
+        const recipients = it.type === "wardSelf"
+          ? [{ al: e, ai: i }]
+          : state.enemies.map((al, ai) => ({ al, ai })).filter(x => x.al.hp > 0);
+        recipients.forEach(({ al, ai }) => {
           al.ward += val;
           enemyRigs[ai].syncStatusVisuals(al);
           vfx.spawnRing(enemyRigs[ai].root.position, "#84b4d1", 1.9, 0.38);
           spawnFloat(enemyRigs[ai].getHeadWorldPos(), `+${val} 🛡`, "#84b4d1", "SHIELD");
         });
       } else {
-        rig.playAnim("attack", 0.56, vesselRig.root.position);
-        await wait(220);
-        const curHst = getHeroStats();
-        let dmg = val;
-        if (it.dmgType === "PHYS") dmg = mitigate(dmg, curHst.armor);
-        else if (it.dmgType === "MAGIC") dmg = mitigate(dmg, curHst.mr);
-        dmg = Math.max(2, Math.round(dmg));
+        const hits = it.hits || 1;
+        for (let hi = 0; hi < hits; hi++) {
+          if (state.hero.hp <= 0 || e.hp <= 0) break;
+          rig.playAnim("attack", 0.50, vesselRig.root.position);
+          await wait(200);
+          const curHst = getHeroStats();
+          let dmg = val;
+          if (it.dmgType === "PHYS") dmg = mitigate(dmg, curHst.armor);
+          else if (it.dmgType === "MAGIC") dmg = mitigate(dmg, curHst.mr);
+          dmg = Math.max(2, Math.round(dmg));
 
-        if (state.hero.ward > 0 && it.dmgType !== "TRUE") {
-          const abs = Math.min(state.hero.ward, dmg);
-          state.hero.ward -= abs;
-          dmg -= abs;
+          const wasShielded = state.hero.ward > 0;
+          if (state.hero.ward > 0 && it.dmgType !== "TRUE") {
+            const abs = Math.min(state.hero.ward, dmg);
+            state.hero.ward -= abs;
+            dmg -= abs;
+          }
+          state.hero.hp = Math.max(0, state.hero.hp - dmg);
+          vesselRig.setShieldVisible(state.hero.ward > 0);
+          vesselRig.playAnim("hit", 0.30);
+
+          const col = it.dmgType === "MAGIC" ? "#7ccfe0" : "#cf5b61";
+          if (it.dmgType === "MAGIC") {
+            SFX.magic(true);
+            vfx.spawnBeam(rig.getCenterWorldPos(), vesselRig.getCenterWorldPos(), col, 0.25);
+          } else {
+            SFX.enemyHit();
+            vfx.spawnSlash(vesselRig.getCenterWorldPos(), col, 1.3);
+          }
+          vfx.addShake(0.22);
+          vfx.spawnBurst(vesselRig.getCenterWorldPos(), col, 10, 3.8, 2.5);
+          spawnFloat(vesselRig.getHeadWorldPos(), dmg > 0 ? `-${dmg}` : "SHIELDED", dmg > 0 ? col : "#84b4d1", hits > 1 ? `HIT ${hi + 1}/${hits}` : it.dmgType, dmg > 0);
+
+          if (wasShielded && hasRelic("thorns_45") && e.hp > 0) {
+            applyDamageToEnemy(e, i, curHst.armor * 0.45, "TRUE", { sub: "MIRROR THORNS", noCrit: true });
+          }
+          if (state.hero.hp > 0 && state.hero.loadout.mask?.passive?.id === "iron_grit") {
+            state.hero.grit = Math.min(4, state.hero.grit + 1);
+          }
+          if (hi < hits - 1) await wait(160);
         }
-        state.hero.hp = Math.max(0, state.hero.hp - dmg);
-        vesselRig.setShieldVisible(state.hero.ward > 0);
-        vesselRig.playAnim("hit", 0.32);
 
-        const col = it.dmgType === "MAGIC" ? "#7ccfe0" : "#cf5b61";
-        if (it.dmgType === "MAGIC") {
-          SFX.magic(true);
-          vfx.spawnBeam(rig.getCenterWorldPos(), vesselRig.getCenterWorldPos(), col, 0.25);
-        } else {
-          SFX.enemyHit();
-          vfx.spawnSlash(vesselRig.getCenterWorldPos(), col, 1.3);
-        }
-        vfx.addShake(0.22);
-        vfx.spawnBurst(vesselRig.getCenterWorldPos(), col, 12, 3.8, 2.5);
-        spawnFloat(vesselRig.getHeadWorldPos(), dmg > 0 ? `-${dmg}` : "SHIELDED", dmg > 0 ? col : "#84b4d1", it.dmgType, dmg > 0);
-
-        if (state.hero.hp > 0 && state.hero.loadout.mask?.passive?.id === "iron_grit") {
-          state.hero.grit = Math.min(4, state.hero.grit + 1);
+        if (state.hero.hp > 0 && it.applyHero) {
+          state.hero.statuses[it.applyHero] = 2;
+          spawnFloat(vesselRig.getHeadWorldPos().add(new THREE.Vector3(0, 0.35, 0)), it.applyHero, CODEX[it.applyHero]?.color || "#d49c56", "2 TURNS");
         }
       }
 
@@ -1471,79 +2115,171 @@ async function runEnemyTurn() {
       e.intent = e.intents[e.intentIdx];
       syncDock();
       syncUnitPlates();
-      await wait(440);
+      await wait(400);
     }
 
     if (state.hero.hp <= 0) {
       openEndModal(false);
       return;
     }
+    if (state.enemies.every(en => en.hp <= 0)) {
+      await handleCombatVictory();
+      return;
+    }
   }
 
-  // Start Next Player Turn (+2 Aether, capped at maxAether; Free Basic refreshes!)
+  // Start Next Player Turn
   state.turn += 1;
-  state.aether = Math.min(state.maxAether, state.aether + 2);
+  const gainAe = getAetherPerTurn() + state.nextTurnAetherBonus;
+  state.nextTurnAetherBonus = 0;
+  state.aether = Math.min(getMaxAether(), state.aether + gainAe);
   state.basicUsed = false;
-  state.echoUsedThisTurn = false;
+  state.passiveUsedThisTurn = false;
   if (state.hero.sanctuaryTurns > 0) state.hero.sanctuaryTurns--;
+  if (state.hero.focusTurns > 0) state.hero.focusTurns--;
+  Object.keys(state.hero.statuses).forEach(k => {
+    state.hero.statuses[k]--;
+    if (state.hero.statuses[k] <= 0) delete state.hero.statuses[k];
+  });
+  if (hasRelic("turn_ward_12")) {
+    const bw = Math.round(getHeroStats().maxHp * 0.12);
+    state.hero.ward += bw;
+    vesselRig.setShieldVisible(true);
+    spawnFloat(vesselRig.getHeadWorldPos(), `+${bw} 🛡`, "#84b4d1", "BASTION CORE");
+  }
   state.busy = false;
-  setToast(`Turn ${state.turn} — +2 Aether (${state.aether}/${state.maxAether}) & Free Basic refreshed.`);
+  setToast(`Turn ${state.turn} — +${gainAe} Aether (${state.aether}/${getMaxAether()}) & Free Basic refreshed.`);
   syncDock();
   syncUnitPlates();
 }
 
-// ===== VICTORY & CLIMB ASPECT DRAFT =====
-async function handleFloorVictory() {
+// ===== VICTORY, ASPECT & RELIC SPOILS DRAFT, END MODAL =====
+async function handleCombatVictory() {
   SFX.win();
-  const wave = FLOOR_WAVES[Math.min(state.floorIdx, FLOOR_WAVES.length - 1)];
-  state.shards += wave.bonusShards;
-  updateTopHud();
+  const node = state.activeNode;
+  if (node?.bonusShards) addShards(node.bonusShards);
+
+  // Natural post-battle recovery (15% Max HP, +18% extra with Censer Bead!)
+  const st = getHeroStats();
+  const recPct = 0.15 + (hasRelic("post_heal_18") ? 0.18 : 0);
+  state.hero.hp = Math.min(st.maxHp, state.hero.hp + Math.round(st.maxHp * recPct));
   await wait(750);
 
-  // If we haven't unlocked both Armor & Gauntlets yet, offer a 3-choice Aspect Spoils Draft!
-  const lo = state.hero.loadout;
-  if (!lo.armor || !lo.gauntlets) {
-    openSpoilsModal();
+  if (node?.rewardType === "victory") {
+    saveRunStats({ wins: loadRunStats().wins + 1, bestFloor: 6 });
+    openEndModal(true);
     return;
   }
-  openEndModal(true);
+
+  openSpoilsModal(node?.rewardType || "aspect");
 }
 
-function openSpoilsModal() {
+function openSpoilsModal(rewardType) {
   state.mode = "SPOILS";
   state.busy = false;
+  closeAllModals();
   updateTopHud();
   document.getElementById("unitPlatesLayer").innerHTML = "";
 
-  const lo = state.hero.loadout;
-  const pool = [];
-  if (!lo.armor) pool.push(...ARMORS.map(a => ({ slot: "armor", label: "ARMOR · HEAVY / AoE (2 AETHER)", item: a })));
-  if (!lo.gauntlets) pool.push(...GAUNTLETS.map(g => ({ slot: "gauntlets", label: "GAUNTLETS · FINISHER (3 AETHER)", item: g })));
+  const advanceAfterSpoils = () => {
+    state.clearedNodes[state.currentFloorIdx] = state.activeNode.id;
+    state.currentFloorIdx++;
+    openSpireMap();
+  };
 
-  // Ensure Tempest Grips (5 random hits) or an AoE Armor is always represented in the 3 choices!
-  const shuffled = pool.sort(() => Math.random() - 0.5).slice(0, 3);
   const grid = document.getElementById("spoilsGrid");
   grid.innerHTML = "";
   const statLbl = { maxHp: "HP", atk: "ATK", mag: "MAG", armor: "ARM", mr: "MR", crit: "CRIT" };
 
-  shuffled.forEach(({ slot, label, item }) => {
-    const card = document.createElement("button");
-    card.className = "spoil-card";
-    const tags = Object.entries(item.stats).map(([k, v]) => `<span class="sp-stat">+${k === "crit" ? Math.round(v * 100) + "%" : v} ${statLbl[k]}</span>`).join("");
-    card.innerHTML = `
-      <div class="sp-slot">${label}</div>
-      <div class="sp-name">${item.name}</div>
-      <div class="sp-stats">${tags}</div>
-      <div class="sp-skill"><b style="color:var(--porcelain)">${item.skill.name}:</b> ${formatRichText(item.skill.desc)}</div>
-      <div class="sp-cta">FORGE ONTO 3D VESSEL &amp; CONTINUE ▶</div>
-    `;
-    card.onclick = () => {
-      state.hero.loadout[slot] = item;
-      rebuildHeroRig(true);
-      startFloor(state.floorIdx + 1);
-    };
-    grid.appendChild(card);
-  });
+  if (rewardType === "relic_rare" || rewardType === "relic_epic") {
+    document.getElementById("spoilsKicker").textContent = "ELITE VICTORY · GUILD TREASURY";
+    document.getElementById("spoilsTitle").textContent = "CLAIM A FREE RELIC SPOIL";
+    document.getElementById("spoilsSub").textContent = "Choose one Relic recovered from the fallen Elite before continuing your climb.";
+
+    const owned = new Set(state.relics.map(r => r.id));
+    const preferredRarities = rewardType === "relic_epic" ? ["unique", "epic", "rare"] : ["epic", "rare", "common"];
+    let pool = RELICS.filter(r => !owned.has(r.id) && preferredRarities.includes(r.rarity));
+    if (pool.length < 3) pool = RELICS.filter(r => !owned.has(r.id));
+    const picks = shuffle(pool).slice(0, 3);
+    const rCol = { common: "var(--r-common)", rare: "var(--r-rare)", epic: "var(--r-epic)", unique: "var(--r-unique)" };
+
+    picks.forEach(r => {
+      const card = document.createElement("button");
+      card.className = "spoil-card";
+      card.style.borderTopColor = rCol[r.rarity];
+      card.innerHTML = `
+        <div class="sp-slot" style="color:${rCol[r.rarity]}">${r.rarity.toUpperCase()} RELIC</div>
+        <div class="sp-name">${r.name}</div>
+        <div class="sp-skill">${formatRichText(r.desc)}</div>
+        <div class="sp-cta">EQUIP RELIC &amp; CONTINUE ▶</div>
+      `;
+      card.onclick = () => {
+        const oldMax = getHeroStats().maxHp;
+        state.relics.push(r);
+        const newMax = getHeroStats().maxHp;
+        if (newMax > oldMax) state.hero.hp += (newMax - oldMax);
+        SFX.forge();
+        advanceAfterSpoils();
+      };
+      grid.appendChild(card);
+    });
+  } else {
+    document.getElementById("spoilsKicker").textContent = "VICTORY · KINTSUGI SPOILS";
+    document.getElementById("spoilsTitle").textContent = "FORGE AN ASPECT ONTO YOUR 3D VESSEL";
+    document.getElementById("spoilsSub").textContent = "Choose one Aspect to permanently bolt onto your 3D hero and unlock or upgrade its Aether skill.";
+
+    const lo = state.hero.loadout;
+    const pool = [];
+    if (!lo.armor) pool.push(...ARMORS.map(a => ({ slot: "armor", label: "ARMOR · HEAVY / AoE (2 AETHER)", item: a })));
+    if (!lo.gauntlets) pool.push(...GAUNTLETS.map(g => ({ slot: "gauntlets", label: "GAUNTLETS · FINISHER (3 AETHER)", item: g })));
+    if (pool.length < 3) {
+      pool.push(...ARMORS.filter(a => a.id !== lo.armor?.id).map(a => ({ slot: "armor", label: "SWAP ARMOR (2 AETHER)", item: a })));
+      pool.push(...GAUNTLETS.filter(g => g.id !== lo.gauntlets?.id).map(g => ({ slot: "gauntlets", label: "SWAP GAUNTLETS (3 AETHER)", item: g })));
+    }
+    const picks = shuffle(pool).slice(0, lo.armor && lo.gauntlets ? 2 : 3);
+    picks.forEach(({ slot, label, item }) => {
+      const card = document.createElement("button");
+      card.className = "spoil-card";
+      const tags = Object.entries(item.stats).map(([k, v]) => `<span class="sp-stat">+${k === "crit" ? Math.round(v * 100) + "%" : v} ${statLbl[k]}</span>`).join("");
+      card.innerHTML = `
+        <div class="sp-slot">${label}</div>
+        <div class="sp-name">${item.name}</div>
+        <div class="sp-stats">${tags}</div>
+        <div class="sp-skill"><b style="color:var(--porcelain)">${item.skill.name}:</b> ${formatRichText(item.skill.desc)}</div>
+        <div class="sp-cta">FORGE ONTO 3D VESSEL ▶</div>
+      `;
+      card.onclick = () => {
+        const oldMax = getHeroStats().maxHp;
+        state.hero.loadout[slot] = item;
+        const newMax = getHeroStats().maxHp;
+        state.hero.hp = Math.min(newMax, state.hero.hp + Math.max(0, newMax - oldMax));
+        rebuildHeroRig(true);
+        advanceAfterSpoils();
+      };
+      grid.appendChild(card);
+    });
+
+    // If both Armor & Gauntlets are already filled, also offer a Saltglass + Temper option!
+    if (lo.armor && lo.gauntlets) {
+      const bonus = document.createElement("button");
+      bonus.className = "spoil-card";
+      bonus.innerHTML = `
+        <div class="sp-slot">KEEP LOADOUT · TEMPER</div>
+        <div class="sp-name">Gilded Spoils Cache</div>
+        <div class="sp-stats"><span class="sp-stat">+70 ◆</span><span class="sp-stat">+3 ATK/MAG</span></div>
+        <div class="sp-skill">Keep your current 3D Armor &amp; Gauntlets, pocket +70 Saltglass ◆, and temper +3 ATK &amp; +3 MAG.</div>
+        <div class="sp-cta">CLAIM CACHE ▶</div>
+      `;
+      bonus.onclick = () => {
+        addShards(70);
+        state.hero.temper.atk += 3;
+        state.hero.temper.mag += 3;
+        SFX.forge();
+        advanceAfterSpoils();
+      };
+      grid.appendChild(bonus);
+    }
+  }
 
   document.getElementById("spoilsOverlay").classList.add("open");
 }
@@ -1551,19 +2287,25 @@ function openSpoilsModal() {
 function openEndModal(won) {
   state.mode = "END";
   state.busy = false;
+  closeAllModals();
   updateTopHud();
   document.getElementById("unitPlatesLayer").innerHTML = "";
-  document.getElementById("endKicker").textContent = won ? "VERTICAL SLICE CONQUERED" : "VESSEL SHATTERED";
-  document.getElementById("endTitle").textContent = won ? `${state.hero.name.toUpperCase()} STANDS UNBROKEN` : "FALLEN ON THE TERRACE";
+  document.getElementById("endKicker").textContent = won ? "THE PALE SUMMIT CONQUERED" : `VESSEL SHATTERED · FLOOR ${state.currentFloorIdx + 1}`;
+  document.getElementById("endTitle").textContent = won ? `${state.hero.name.toUpperCase()} CLAIMS THE CROWN` : "FALLEN ON THE SPIRE";
   document.getElementById("endSub").innerHTML = formatRichText(
     won
-      ? `Harvested ◆ ${state.shards} Saltglass with ${state.hero.loadout.weapon.name} & ${state.hero.loadout.mask.name}. Test another build in the Kiln Forge or rematch!`
-      : `Tip: Use your Cloak Utility early to apply SHIELD, FROST, HEX, or SUNDER, and break enemy POISE to cancel heavy attacks.`
+      ? `You toppled The Pale Sovereign wielding ${state.hero.loadout.weapon.name} and ${state.hero.loadout.mask.name}!`
+      : `Tip: Visit the Salt-Ledger Exchange to forge missing Armor/Gauntlets, use Utility skills early for SHIELD, FROST, or SUNDER, and break enemy POISE.`
   );
+  document.getElementById("endSummaryGrid").innerHTML = `
+    <div class="es-box"><div class="es-lbl">FLOOR REACHED</div><div class="es-val">${state.currentFloorIdx + 1} / 6</div></div>
+    <div class="es-box"><div class="es-lbl">SALTGLASS</div><div class="es-val">◆ ${state.totalShardsEarned}</div></div>
+    <div class="es-box"><div class="es-lbl">RELICS / FOES</div><div class="es-val">${state.relics.length} · ${state.enemiesSlain}</div></div>
+  `;
   document.getElementById("endOverlay").classList.add("open");
 }
 
-// ===== FAST SINGLE-BOX 3D RAYCASTING (3-4 Hitboxes instead of 150+ decorative meshes!) =====
+// ===== FAST SINGLE-BOX 3D RAYCASTING =====
 const raycaster = new THREE.Raycaster();
 const pointerNdc = new THREE.Vector2();
 let lastHoverCheck = 0;
@@ -1630,29 +2372,28 @@ renderer.domElement.addEventListener("click", (ev) => {
   if (hit) inspectUnit(hit.type, hit.idx);
 });
 
-// ===== MAIN 60FPS THREE.JS RENDER LOOP (with Auto-Adaptive Resolution Scaling & FPS Readout) =====
+// ===== MAIN 60FPS THREE.JS RENDER LOOP + ADAPTIVE QUALITY =====
 const clock = new THREE.Clock();
 const perfPillEl = document.getElementById("perfPill");
 let perfFrames = 0;
 let perfAccumMs = 0;
 let perfLastTick = performance.now();
 let lowPerfStrikes = 0;
-let manualScaleOverride = false;
-window.__palePerf = { fps: 60, avgFrameMs: 16.6, scale: renderScale, gpu: gpuName, calls: 0 };
+let manualQualityOverride = false;
+window.__palePerf = { fps: 60, avgFrameMs: 16.6, scale: renderScale, quality: qualityTier, gpu: gpuName, calls: 0 };
 
 const updatePerfPill = (fps, avgMs, calls) => {
   if (!perfPillEl) return;
-  const pct = Math.round(renderScale * 100);
-  perfPillEl.textContent = `${fps} FPS · ${pct}%${isSoftwareGpu ? " SW" : ""}`;
-  perfPillEl.title = `${fps} FPS (${avgMs}ms/frame) · ${calls} draw calls · ${gpuName}\nClick to cycle resolution scale (100% / 75% / 55%)`;
+  perfPillEl.textContent = `${fps} FPS · ${qualityTier}${isSoftwareGpu ? " SW" : ""}`;
+  perfPillEl.title = `${fps} FPS (${avgMs}ms/frame) · ${calls} draw calls · ${qualityTier} · ${gpuName}\nClick to cycle quality: HIGH (Shadows) / MED / LOW`;
   perfPillEl.style.borderColor = fps >= 45 ? "var(--line-gold)" : fps >= 28 ? "var(--c-burn)" : "var(--crimson)";
 };
 
 if (perfPillEl) {
   perfPillEl.onclick = () => {
-    manualScaleOverride = true;
-    renderScale = renderScale > 0.85 ? 0.75 : renderScale > 0.62 ? 0.55 : 1.0;
-    applyRenderScale();
+    manualQualityOverride = true;
+    qualityTier = qualityTier === "HIGH" ? "MED" : qualityTier === "MED" ? "LOW" : "HIGH";
+    applyGraphicsQuality();
     SFX.ui();
     updatePerfPill(window.__palePerf.fps, window.__palePerf.avgFrameMs, window.__palePerf.calls);
   };
@@ -1675,12 +2416,12 @@ function animate() {
     const fps = Math.round((perfFrames * 1000) / perfAccumMs);
     const avgMs = +(perfAccumMs / perfFrames).toFixed(1);
     const calls = renderer.info.render.calls;
-    window.__palePerf = { fps, avgFrameMs: avgMs, scale: renderScale, gpu: gpuName, calls };
-    if (!manualScaleOverride && fps < 35) {
+    window.__palePerf = { fps, avgFrameMs: avgMs, scale: renderScale, quality: qualityTier, gpu: gpuName, calls };
+    if (!manualQualityOverride && fps < 30 && qualityTier !== "LOW") {
       lowPerfStrikes++;
-      if (lowPerfStrikes >= 2 && renderScale > 0.55) {
-        renderScale = renderScale > 0.75 ? 0.72 : 0.55;
-        applyRenderScale();
+      if (lowPerfStrikes >= 2) {
+        qualityTier = qualityTier === "HIGH" ? "MED" : "LOW";
+        applyGraphicsQuality();
         lowPerfStrikes = 0;
       }
     } else {
@@ -1696,10 +2437,9 @@ function animate() {
 
   arena.update(dt, elapsed);
   vfx.update(dt);
-  vesselRig.update(dt, elapsed, state.mode === "FORGE");
+  vesselRig.update(dt, elapsed, state.mode === "FORGE" || state.mode === "MAP");
   for (let i = 0; i < enemyRigs.length; i++) enemyRigs[i].update(dt, elapsed);
 
-  // Smooth Camera Glide + Hades Combat Punch & Shake (zero allocations!)
   camPosCur.lerp(camPosGoal, Math.min(1, dt * 5.2));
   camLookCur.lerp(camLookGoal, Math.min(1, dt * 5.2));
   scratchCamPos.copy(camPosCur);
@@ -1717,7 +2457,6 @@ function animate() {
   camera.position.copy(scratchCamPos);
   camera.lookAt(scratchCamLook);
 
-  // Update 3D Floor Targeting Rings!
   if (state.mode === "COMBAT") {
     const armed = getArmedEntry();
     const ringCfgs = [];
@@ -1740,7 +2479,7 @@ function animate() {
           const p = enemyRigs[i].root.position;
           pts.push(p);
           const hov = state.hoverTarget?.type === "enemy" && (mode !== "single" || state.hoverTarget.idx === i);
-          ringCfgs.push({ x: p.x, z: p.z, color: col, radius: 1.1, armed: true, hovered: hov });
+          ringCfgs.push({ x: p.x, z: p.z, color: col, radius: state.enemies[i].isBoss ? 1.55 : 1.1, armed: true, hovered: hov });
         }
         if (mode === "all" || mode === "random") {
           aoePts = pts;
@@ -1752,8 +2491,9 @@ function animate() {
         ringCfgs.push({ x: vesselRig.root.position.x, z: vesselRig.root.position.z, color: "#e2b862", radius: 1.05, armed: false });
       } else {
         const rig = enemyRigs[state.inspected.idx];
-        if (rig && state.enemies[state.inspected.idx]?.hp > 0) {
-          ringCfgs.push({ x: rig.root.position.x, z: rig.root.position.z, color: "#cf5b61", radius: 1.05, armed: false });
+        const en = state.enemies[state.inspected.idx];
+        if (rig && en?.hp > 0) {
+          ringCfgs.push({ x: rig.root.position.x, z: rig.root.position.z, color: en.isBoss ? "#fae09e" : "#cf5b61", radius: en.isBoss ? 1.5 : 1.05, armed: false });
         }
       }
     }
@@ -1769,6 +2509,7 @@ function animate() {
 // ===== STATIC BUTTON WIRING =====
 document.getElementById("floorIco").innerHTML = ICONS.tower;
 document.getElementById("saltIco").innerHTML = ICONS.salt;
+document.getElementById("bagIco").innerHTML = ICONS.bag;
 document.getElementById("codexBtn").innerHTML = ICONS.codex;
 document.getElementById("sfxBtn").innerHTML = ICONS.soundOn;
 document.getElementById("forgeResetBtn").innerHTML = ICONS.restart;
@@ -1779,7 +2520,32 @@ document.getElementById("endBtn").innerHTML = `${ICONS.endTurn}<span>END</span>`
 document.getElementById("modeFateBtn").onclick = () => { state.forgeTab = "FATE"; SFX.ui(); renderForge(); };
 document.getElementById("modeCustomBtn").onclick = () => { state.forgeTab = "CUSTOM"; SFX.ui(); renderForge(); };
 document.getElementById("rerollFateBtn").onclick = () => rollFateVessel(true);
-document.getElementById("startClimbBtn").onclick = () => { SFX.ui(); startFloor(0); };
+document.getElementById("startClimbBtn").onclick = () => { SFX.ui(); beginClimb(); };
+
+document.getElementById("bagBtn").onclick = () => openBagModal();
+document.getElementById("bagCloseBtn").onclick = () => document.getElementById("bagOverlay").classList.remove("open");
+
+document.getElementById("shopMendBtn").onclick = () => {
+  const st = getHeroStats();
+  if (state.shopStock.mendUsed || state.shards < 40 || state.hero.hp >= st.maxHp) return;
+  state.shards -= 40;
+  state.shopStock.mendUsed = true;
+  state.hero.hp = Math.min(st.maxHp, state.hero.hp + Math.round(st.maxHp * 0.45));
+  SFX.buff();
+  updateTopHud();
+  renderShop();
+};
+document.getElementById("shopRerollBtn").onclick = () => {
+  if (state.shards < 35) return;
+  state.shards -= 35;
+  SFX.ui();
+  const wasMended = state.shopStock.mendUsed;
+  rollShopStock(state.shopStock.tier);
+  state.shopStock.mendUsed = wasMended;
+  updateTopHud();
+  renderShop();
+};
+document.getElementById("shopLeaveBtn").onclick = () => leaveShop();
 
 document.getElementById("codexBtn").onclick = (ev) => {
   ev.stopPropagation();
@@ -1792,11 +2558,14 @@ document.getElementById("sfxBtn").onclick = (ev) => {
 };
 document.getElementById("forgeResetBtn").onclick = () => { SFX.ui(); openForge(); };
 document.getElementById("endBtn").onclick = () => runEnemyTurn();
-document.getElementById("endRematchBtn").onclick = () => { SFX.ui(); startFloor(0); };
+document.getElementById("endRematchBtn").onclick = () => { SFX.ui(); beginClimb(); };
 document.getElementById("endReforgeBtn").onclick = () => { SFX.ui(); openForge(); };
 
 window.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape") {
+    if (document.getElementById("bagOverlay").classList.contains("open")) {
+      document.getElementById("bagOverlay").classList.remove("open"); return;
+    }
     if (codexEl.classList.contains("open")) { codexEl.classList.remove("open"); return; }
     if (state.armedSkillIdx !== null) { cancelAim(); return; }
     return;
@@ -1819,7 +2588,7 @@ window.addEventListener("resize", () => {
   vpH = window.innerHeight;
   camera.aspect = vpW / vpH;
   camera.updateProjectionMatrix();
-  applyRenderScale();
+  applyGraphicsQuality();
   if (state.mode === "COMBAT") updateTrackedOverlayCoords();
 });
 
