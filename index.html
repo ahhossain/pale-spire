@@ -1,41 +1,40 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>PALE SPIRE — Tactical Roguelike</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><polygon points='16,2 26,16 16,30 6,16' fill='%239ec5cc' stroke='%23ece6d8' stroke-width='2'/></svg>" />
-<link rel="stylesheet" href="./styles.css" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PALE SPIRE — Porcelain &amp; Gold 3D Roguelike</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><polygon points='16,2 26,16 16,30 6,16' fill='%23f2ede2' stroke='%23e5b85c' stroke-width='2.4'/></svg>" />
 </head>
 <body>
 <div class="game-root">
-  <!-- FULL-SCREEN 2.5D BATTLEFIELD -->
-  <canvas id="stage"></canvas>
+  <!-- FULL-SCREEN THREE.JS 3D BATTLEFIELD & FORGE STAGE -->
+  <div id="stage3d"></div>
 
-  <!-- CLICKABLE BATTLEFIELD STATUS / ARM / MR / POISE / INTENT LAYER -->
-  <div class="unit-plates-layer" id="unitPlatesLayer"></div>
+  <!-- 3D-PROJECTED UNIT PLATES, TARGET INDICATORS & FLOATING NUMBERS -->
+  <div class="plates-layer" id="unitPlatesLayer"></div>
+  <div class="floats-layer" id="floatsLayer"></div>
 
-  <!-- FLOATING TOP MATTE HUD -->
+  <!-- TOP OBSIDIAN & KINTSUGI GOLD HUD -->
   <div class="hud-top">
     <div class="hud-group">
-      <div class="matte-pill" title="Current Spire Floor">
-        <span id="floorIco"></span><span id="floorNum">F1/6</span>
+      <div class="k-pill" title="Current Spire Floor">
+        <span id="floorIco"></span><span id="floorNum">FORGE</span>
       </div>
-      <div class="matte-pill salt-pill" id="saltPill" title="Saltglass Shards (Harvested from Monsters)">
-        <span id="saltIco"></span><span id="saltNum">65</span>
+      <div class="k-pill salt-pill" id="saltPill" title="Saltglass Shards">
+        <span id="saltIco"></span><span id="saltNum">0</span>
       </div>
     </div>
 
     <div class="combat-center-hud hidden" id="combatCenterHud">
-      <div class="aether-bar" id="aetherBar"></div>
-      <div class="chain-tag" id="chainTag">×1.00</div>
+      <div class="aether-bar" id="aetherBar" title="Gain +2 Aether every turn (max 6)"></div>
+      <div class="turn-tag" id="turnTag">TURN 1</div>
     </div>
 
     <div class="hud-group">
-      <button class="icon-sq-btn" id="codexBtn" title="Status &amp; Damage Formula Codex"></button>
-      <button class="icon-sq-btn" id="bagBtn" title="Party Stats &amp; Equipped Relics"></button>
-      <button class="icon-sq-btn" id="sfxBtn" title="Toggle Sound"></button>
-      <button class="icon-sq-btn" id="restartBtn" title="Restart Climb"></button>
+      <button class="icon-btn" id="codexBtn" title="Status &amp; % Scaling Codex"></button>
+      <button class="icon-btn" id="sfxBtn" title="Toggle Sound"></button>
+      <button class="icon-btn" id="forgeResetBtn" title="Return to Vessel Forge"></button>
     </div>
   </div>
 
@@ -44,17 +43,80 @@
   <!-- INTERACTIVE SKILL TOOLTIP (Color-Coded Clickable Status Keywords) -->
   <div class="skill-tooltip" id="skillTooltip"></div>
 
-  <!-- CLICKABLE STATUS & DAMAGE FORMULA INSPECTOR POPOVER -->
+  <!-- CLICKABLE STATUS & % SCALING CODEX INSPECTOR -->
   <div class="codex-popover" id="codexPopover"></div>
 
-  <!-- FLOATING BOTTOM MATTE RPG COMBAT HUD (Stats Left · Skills Center · Statuses Right) -->
+  <!-- ===== LIVE 3D VESSEL FORGE (FATE-FORGED AUTO vs KILN FORGE CUSTOM) ===== -->
+  <div class="forge-layer open" id="forgeLayer">
+    <div class="forge-panel forge-left">
+      <div class="forge-brand">
+        <div class="brand-kicker">THE PALE SPIRE · 3D VERTICAL SLICE</div>
+        <div class="brand-title">FORGE YOUR VESSEL</div>
+      </div>
+
+      <div class="mode-tabs">
+        <button class="mode-tab active" id="modeFateBtn">
+          <span id="diceIco"></span><span>FATE-FORGED</span>
+        </button>
+        <button class="mode-tab" id="modeCustomBtn">
+          <span id="anvilIco"></span><span>KILN FORGE</span>
+        </button>
+      </div>
+
+      <!-- Mode 1: Auto-Generated Vessel -->
+      <div class="forge-section" id="fateSection">
+        <div class="fate-card">
+          <div class="fate-head">
+            <div>
+              <div class="fate-name" id="fateName">Kael · Kiln-Bound</div>
+              <div class="fate-sub">Fate shapes your starting Mask, Weapon &amp; Cloak.</div>
+            </div>
+            <button class="gold-outline-btn" id="rerollFateBtn">↻ REROLL</button>
+          </div>
+          <div class="fate-aspect-list" id="fateAspectList"></div>
+        </div>
+      </div>
+
+      <!-- Mode 2: Custom Aspect Picker -->
+      <div class="forge-section hidden" id="customSection">
+        <div class="aspect-group">
+          <div class="ag-label">1. PORCELAIN MASK <span>Grants Passive + Silhouette</span></div>
+          <div class="aspect-grid" id="maskPicker"></div>
+        </div>
+        <div class="aspect-group">
+          <div class="ag-label">2. WEAPON <span>Grants Free Basic Attack (1×/turn)</span></div>
+          <div class="aspect-grid" id="weaponPicker"></div>
+        </div>
+        <div class="aspect-group">
+          <div class="ag-label">3. CLOAK <span>Grants Utility Spell (1 Aether) + Accent</span></div>
+          <div class="aspect-grid" id="cloakPicker"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right-side Live Vessel Summary & Launch CTA (leaves center wide open for 3D rotating hero!) -->
+    <div class="forge-panel forge-right">
+      <div class="fr-head">
+        <span class="fr-title" id="summaryName">VESSEL SUMMARY</span>
+        <span class="fr-tag">3 START · 2 CLIMB</span>
+      </div>
+      <div class="fr-stats" id="summaryStats"></div>
+      <div class="fr-kit" id="summaryKit"></div>
+      <div class="fr-climb-note">
+        <b>Climb Aspects (Locked at Start):</b> Win Floor 1 to forge <b>Armor</b> (2-Aether Heavy/AoE) or <b>Gauntlets</b> (3-Aether Finisher) directly onto your 3D hero!
+      </div>
+      <button class="gold-cta" id="startClimbBtn">ENTER FLOOR 1 ▶</button>
+    </div>
+  </div>
+
+  <!-- ===== 3-ZONE BOTTOM COMBAT HUD (Stats Left · Skills Center · Statuses Right) ===== -->
   <div class="combat-bottom-hud hidden" id="combatBottomHud">
     <div class="hud-wing stats-wing" id="unitStatsPanel"></div>
 
     <div class="dock-center-wrap">
       <div class="aim-banner" id="aimBanner"></div>
       <div class="action-dock" id="actionDock">
-        <div class="portraits-row" id="portraitsRow"></div>
+        <div class="vessel-badge" id="vesselBadge"></div>
         <div class="dock-sep"></div>
         <div class="skills-row" id="skillsRow"></div>
         <div class="dock-sep"></div>
@@ -65,74 +127,30 @@
     <div class="hud-wing status-wing" id="unitStatusPanel"></div>
   </div>
 
-  <!-- ===== SPIRE ASCENT MAP ===== -->
-  <div class="overlay open" id="mapOverlay">
-    <div class="map-shell">
-      <div>
-        <div class="shell-title">THE PALE SPIRE</div>
-        <div class="shell-sub">Harvest Saltglass from Spire beasts · Click any hero or enemy to inspect full stats &amp; statuses · Click a skill, then pick its target.</div>
-      </div>
-      <div class="spire-ladder" id="spireLadder"></div>
-    </div>
-  </div>
-
-  <!-- ===== SALT-LEDGER GUILD SHOP ===== -->
-  <div class="overlay" id="shopOverlay">
-    <div class="shop-shell">
-      <div class="shop-header">
-        <div class="broker-mini">
-          <img id="brokerAva" class="broker-ava" alt="Salt-Ledger Broker" />
-          <div>
-            <div class="broker-title">THE SALT-LEDGER EXCHANGE</div>
-            <div class="broker-quip" id="brokerQuip"></div>
-          </div>
-        </div>
-        <button class="primary-cta" id="leaveShopBtn">CONTINUE CLIMB →</button>
-      </div>
-      <div class="shop-bar">
-        <div class="shop-heroes" id="shopHeroes"></div>
-        <div class="shop-svcs">
-          <button class="svc-btn" id="rerollBtn">↻ Reroll ◆ 30</button>
-          <button class="svc-btn" id="healBtn">Mend All ◆ 40</button>
-        </div>
-      </div>
-      <div class="shop-grid" id="shopGrid"></div>
-    </div>
-  </div>
-
-  <!-- ===== SHRINE / ELITE SPOILS ===== -->
-  <div class="overlay" id="shrineOverlay">
+  <!-- ===== POST-FLOOR-1 ASPECT DRAFT / SPOILS OVERLAY ===== -->
+  <div class="modal-overlay" id="spoilsOverlay">
     <div class="modal-shell">
-      <div class="modal-head">
-        <div class="shell-title" id="shrineTitle" style="font-size:16px">QUIET CAIRN SANCTUARY</div>
-      </div>
-      <div class="choice-grid" id="shrineGrid"></div>
+      <div class="modal-kicker">VICTORY · KINTSUGI SPOILS</div>
+      <div class="modal-title" id="spoilsTitle">FORGE A NEW ASPECT ONTO YOUR VESSEL</div>
+      <div class="modal-sub" id="spoilsSub">Choose one Aspect to permanently bolt onto your 3D hero and unlock its Aether skill.</div>
+      <div class="spoils-grid" id="spoilsGrid"></div>
     </div>
   </div>
 
-  <!-- ===== PARTY BAG & GEAR ===== -->
-  <div class="overlay" id="bagOverlay" style="z-index:48">
-    <div class="modal-shell">
-      <div class="modal-head">
-        <div class="shell-title" style="font-size:16px">VANGUARD STATS &amp; RELICS</div>
-        <button class="primary-cta" id="closeBagBtn" style="padding:6px 13px;font-size:11.5px">CLOSE</button>
+  <!-- ===== END / RETRY OVERLAY ===== -->
+  <div class="modal-overlay" id="endOverlay">
+    <div class="modal-shell end-shell">
+      <div class="modal-kicker" id="endKicker">THE PALE SPIRE</div>
+      <div class="modal-title" id="endTitle">SLICE COMPLETE</div>
+      <div class="modal-sub" id="endSub"></div>
+      <div class="end-actions">
+        <button class="gold-cta" id="endRematchBtn">TEST AGAIN (SAME VESSEL)</button>
+        <button class="gold-outline-btn" id="endReforgeBtn">FORGE NEW VESSEL</button>
       </div>
-      <div class="bag-grid" id="bagGrid"></div>
-    </div>
-  </div>
-
-  <!-- ===== END SCREEN ===== -->
-  <div class="overlay" id="endOverlay">
-    <div class="modal-shell" style="text-align:center;align-items:center;max-width:460px">
-      <div class="shell-title" id="endTitle" style="font-size:20px">VICTORY</div>
-      <div class="shell-sub" id="endSub" style="font-size:12.5px"></div>
-      <button class="primary-cta" id="endAgainBtn" style="margin-top:6px">CLIMB AGAIN ▶</button>
     </div>
   </div>
 </div>
 
-<script src="./icons.js"></script>
-<script src="./data.js"></script>
-<script src="./game.js"></script>
+<script type="module" src="/src/main.js"></script>
 </body>
 </html>

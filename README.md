@@ -1,25 +1,20 @@
-# PALE SPIRE
+# Pale Spire — 3D Porcelain, Obsidian & Kintsugi Gold Roguelike
 
-A 2.5D matte graphic-novel tactical roguelike browser game. Climb a 6-floor branching spire with three distinct heroes (**Bram**, **Lyra**, **Sola**), exploit **Physical**, **Magic**, and **True Damage** against **Armor** and **MR**, harvest **Saltglass (`◆`)** from defeated monsters to gear up at **The Salt-Ledger Exchange**, and click any status or stat badge on the battlefield to inspect exact damage formulas.
+A 3D *Hades*-angle tactical roguelike built with **Vite + Three.js**.
 
-## Play Online (GitHub Pages — Free & Auto-Updated)
-**[https://ahhossain.github.io/pale-spire/](https://ahhossain.github.io/pale-spire/)**
+- **Play online (always up to date, $0):** https://ahhossain.github.io/pale-spire/
+- **Run locally with hot reload:** Requires Node.js 18+
+  - **Mac / Linux:** `./play.sh`
+  - **Windows:** double-click `play.bat`
+  - Or manually: `npm install && npm run dev`
 
-Every push to `main` updates the live browser version automatically—just refresh your tab.
-
-## Play Locally with 1-Click Auto-Pull
-Clone once:
-```bash
-git clone https://github.com/ahhossain/pale-spire.git
-cd pale-spire
-```
-
-Then whenever you want to pull the latest `main` build and launch full-screen in your browser:
-- **macOS / Linux**: `./play.sh` (or `./play.sh --serve` to run a local dev server for modular `index.html`)
-- **Windows**: Double-click `play.bat`
-
-## Project Structure
-- `index.html`, `styles.css`, `icons.js`, `data.js`, `game.js` — Modular game source (served directly by GitHub Pages)
-- `assets/sprites/` — Transparent matte WebP character sprites, portraits, and plateau backdrop
-- `pale_spire_standalone.html` — Single-file self-contained offline build (regenerated via `python3 scripts/bundle.py`)
-- `play.sh` / `play.bat` — Auto-pull & launch scripts
+## Floor 1 Vertical Slice Features
+- **Live 3D Vessel Forge (2 Modes):**
+  - **Fate-Forged:** Auto-generates a complete 3D Vessel (with 1-click Reroll).
+  - **Kiln Forge:** Choose your **Porcelain Mask** (Passive), **Weapon** (Free Basic Attack), and **Cloak** (Utility Spell) while watching your 3D hero transform live.
+- **5 Modular Aspects (3 at start + 2 earned as Climb Spoils):**
+  - **Mask:** 3D mask silhouette + Passive (*Iron Grit*, *Runic Echo*, *Vigil Ward*, *Toxic Catalyst*)
+  - **Weapon:** 3D weapon & animations + Free Basic (`1×/turn`: *Venom Daggers*, *Lightning Rod* with `CHAIN`, *Cinder Staff* with `BURN`, *Basalt War-Maul* with `BLEED`)
+  - **Cloak:** 3D cloak & accent color + Utility Spell (`1` Aether)
+  - **Armor & Gauntlets:** Forged directly onto your 3D Vessel after Floor 1 (`2`-Aether Heavy/AoE & `3`-Aether Finishers including 5-hit random *Chain Storm*)
+- **Combat UX:** Gain `+2` Aether per turn (cap `6`), `%`-stat scaling across every skill & status, two-step 3D floor targeting (`single`, `all`, `random`, `self`), bottom-left Stats & bottom-right Statuses wings, and clickable color-coded Status Codex.
