@@ -1,15 +1,11 @@
 import * as THREE from "three";
-import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
-import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
-import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
-import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import "./styles.css";
 import { ICONS } from "./data/icons.js";
 import {
   CODEX, MASKS, WEAPONS, CLOAKS, ARMORS, GAUNTLETS, RELICS,
   HERO_BASE, VESSEL_NAMES, VESSEL_TITLES, ENEMIES, FLOORS
 } from "./data/aspects.js";
-import { createMaterialLibrary, createAlpineEnvironment } from "./scene/materials.js";
+import { createMaterialLibrary } from "./scene/materials.js";
 import { SpireArena } from "./scene/arena.js";
 import { VfxEngine, SFX } from "./scene/vfx.js";
 import { VesselRig } from "./rigs/vesselRig.js";
@@ -54,7 +50,7 @@ function saveRunStats(patch) {
   return next;
 }
 
-// ===== THREE.JS SCENE SETUP (ACES Filmic PBR + Alpine Sky IBL + Soft Shadows + Subtle Golden Bloom) =====
+// ===== THREE.JS 2.5D HADES-STYLE STAGE SETUP (Crisp Studio Art + Fast 60 FPS GPU/CPU!) =====
 let vpW = window.innerWidth;
 let vpH = window.innerHeight;
 const stageEl = document.getElementById("stage3d");
@@ -64,8 +60,7 @@ const renderer = new THREE.WebGLRenderer({
   stencil: false
 });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.06;
+renderer.toneMapping = THREE.NoToneMapping;
 
 let gpuName = "WebGL";
 let isSoftwareGpu = false;
@@ -78,21 +73,15 @@ try {
   }
 } catch {}
 
-let qualityTier = isSoftwareGpu ? "LOW" : "HIGH"; // HIGH (Bloom + Soft Shadows) | MED (Shadows) | LOW
-let renderScale = isSoftwareGpu ? 0.60 : Math.min(window.devicePixelRatio || 1, 1.5);
-let useBloom = !isSoftwareGpu;
-let composer = null;
-let bloomPass = null;
+let qualityTier = isSoftwareGpu ? "MED" : "HIGH"; // HIGH | MED | LOW
+let renderScale = isSoftwareGpu ? 0.85 : Math.min(window.devicePixelRatio || 1, 1.5);
 
 stageEl.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.environment = createAlpineEnvironment(renderer);
-scene.environmentIntensity = 0.88;
-
-const camera = new THREE.PerspectiveCamera(32, vpW / vpH, 0.5, 95);
-const camPosCur = new THREE.Vector3(0.4, 2.75, 5.4);
-const camLookCur = new THREE.Vector3(0, 1.12, 0);
+const camera = new THREE.PerspectiveCamera(34, vpW / vpH, 0.5, 60);
+const camPosCur = new THREE.Vector3(0, 0.5, 10.6);
+const camLookCur = new THREE.Vector3(0, 0.25, 0);
 const camPosGoal = camPosCur.clone();
 const camLookGoal = camLookCur.clone();
 const scratchProj = new THREE.Vector3();
@@ -102,36 +91,16 @@ const scratchPunchDir = new THREE.Vector3();
 camera.position.copy(camPosCur);
 camera.lookAt(camLookCur);
 
-// Subtle HDR selective bloom (half-res buffer = same dreamy glow at 4x GPU speed!)
-composer = new EffectComposer(renderer);
-composer.addPass(new RenderPass(scene, camera));
-bloomPass = new UnrealBloomPass(new THREE.Vector2(Math.max(1, vpW >> 1), Math.max(1, vpH >> 1)), 0.30, 0.50, 0.92);
-composer.addPass(bloomPass);
-composer.addPass(new OutputPass());
-
 const applyGraphicsQuality = () => {
   if (qualityTier === "HIGH") {
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderScale = Math.min(window.devicePixelRatio || 1, 1.25);
-    useBloom = true;
+    renderScale = Math.min(window.devicePixelRatio || 1, 1.5);
   } else if (qualityTier === "MED") {
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFShadowMap;
-    renderScale = 0.85;
-    useBloom = false;
+    renderScale = 1.0;
   } else {
-    renderer.shadowMap.enabled = false;
-    renderScale = 0.60;
-    useBloom = false;
+    renderScale = 0.72;
   }
-  renderer.shadowMap.needsUpdate = true;
   renderer.setPixelRatio(renderScale);
   renderer.setSize(vpW, vpH, false);
-  if (composer) {
-    composer.setPixelRatio(renderScale);
-    composer.setSize(vpW, vpH);
-  }
 };
 applyGraphicsQuality();
 
@@ -495,13 +464,13 @@ function openForge() {
   document.getElementById("unitPlatesLayer").innerHTML = "";
 
   arena.setBiome(0);
-  vesselRig.basePos.set(0, 0, 0);
-  vesselRig.root.position.set(0, 0, 0);
+  vesselRig.basePos.set(0, -1.42, 0.35);
+  vesselRig.root.position.copy(vesselRig.basePos);
   vesselRig.root.rotation.y = 0;
   vesselRig.setShieldVisible(false);
 
-  camPosGoal.set(0.15, 2.55, 5.65);
-  camLookGoal.set(0, 1.15, 0);
+  camPosGoal.set(0, 0.38, 10.6);
+  camLookGoal.set(0, 0.25, 0);
 
   rollFateVessel(false);
   updateTopHud();
@@ -617,12 +586,12 @@ function openSpireMap() {
   document.getElementById("unitPlatesLayer").innerHTML = "";
   arena.setBiome(state.currentFloorIdx);
 
-  // Showcase Vessel on the terrace behind the Spire Chart
-  vesselRig.basePos.set(0, 0, 0);
-  vesselRig.root.position.set(0, 0, 0);
+  // Showcase Vessel on the painted terrace behind the Spire Chart
+  vesselRig.basePos.set(0, -1.42, 0.35);
+  vesselRig.root.position.copy(vesselRig.basePos);
   vesselRig.setShieldVisible(false);
-  camPosGoal.set(-2.2, 6.2, 9.6);
-  camLookGoal.set(0, 1.0, 0);
+  camPosGoal.set(0, 0.25, 13.4);
+  camLookGoal.set(0, 0.10, 0);
 
   const st = getHeroStats();
   const lo = state.hero.loadout;
@@ -987,17 +956,19 @@ function clearEnemies() {
 }
 
 function getEnemySlotPos(idx, count, rigType) {
-  if (count === 1) return new THREE.Vector3(2.45, 0, 0.15);
+  if (count === 1) return new THREE.Vector3(2.45, -1.25, 0.25);
   if (count === 2) {
-    if (rigType === "sovereign" && idx === 0) return new THREE.Vector3(2.4, 0, -0.55);
-    return idx === 0 ? new THREE.Vector3(2.05, 0, -1.1) : new THREE.Vector3(2.9, 0, 1.45);
+    if (rigType === "sovereign" && idx === 0) return new THREE.Vector3(1.95, -1.15, 0.05);
+    return idx === 0
+      ? new THREE.Vector3(1.55, -0.78, -0.10)
+      : new THREE.Vector3(3.35, -1.48, 0.42);
   }
   const pts = [
-    new THREE.Vector3(1.85, 0, -1.65),
-    new THREE.Vector3(3.15, 0, 0.15),
-    new THREE.Vector3(2.1, 0, 1.9)
+    new THREE.Vector3(1.25, -0.58, -0.25),
+    new THREE.Vector3(2.75, -1.10, 0.15),
+    new THREE.Vector3(3.85, -1.62, 0.55)
   ];
-  return pts[idx] || new THREE.Vector3(2.5, 0, 0);
+  return pts[idx] || new THREE.Vector3(2.45, -1.25, 0.25);
 }
 
 function startCombatNode(node) {
@@ -1021,9 +992,9 @@ function startCombatNode(node) {
   state.prismUsedThisCombat = false;
   state.nextTurnAetherBonus = 0;
 
-  vesselRig.basePos.set(-2.55, 0, 0.45);
+  vesselRig.basePos.set(-2.55, -1.32, 0.30);
   vesselRig.root.position.copy(vesselRig.basePos);
-  vesselRig.root.rotation.y = Math.PI * 0.24;
+  vesselRig.root.rotation.y = 0;
   vesselRig.setShieldVisible(state.hero.ward > 0);
 
   node.enemies.forEach((id, i) => {
@@ -1041,19 +1012,19 @@ function startCombatNode(node) {
     const pos = getEnemySlotPos(i, node.enemies.length, tpl.rigType);
     rig.basePos.copy(pos);
     rig.root.position.copy(pos);
-    rig.root.rotation.y = tpl.rigType === "hound" ? -Math.PI * 0.52 : -Math.PI * 0.34;
+    rig.root.rotation.y = 0;
     scene.add(rig.root);
     enemyRigs.push(rig);
     vfx.spawnRing(pos, tpl.isBoss ? "#fae09e" : "#e2b862", tpl.isBoss ? 2.6 : 1.8, 0.5);
   });
 
-  // Hades-angle 3/4 Diamond Isometric Camera (slightly wider on Boss Summit!)
+  // Clean full-bleed 16:9 Hades-angle 2.5D Battle Camera!
   if (node.type === "boss") {
-    camPosGoal.set(-3.7, 8.8, 11.4);
-    camLookGoal.set(0.35, 1.15, 0.05);
+    camPosGoal.set(0.15, 0.35, 14.0);
+    camLookGoal.set(0.10, 0.12, 0);
   } else {
-    camPosGoal.set(-3.4, 8.2, 10.6);
-    camLookGoal.set(0.25, 0.85, 0.1);
+    camPosGoal.set(0, 0.25, 13.4);
+    camLookGoal.set(0, 0.08, 0);
   }
 
   state.turn = 1;
@@ -2494,8 +2465,8 @@ function animate() {
       const sk = armed.skill;
       if (sk.target === "self") {
         ringCfgs.push({
-          x: vesselRig.root.position.x, z: vesselRig.root.position.z,
-          color: "#82c9a2", radius: 1.15, armed: true, hovered: state.hoverTarget?.type === "hero"
+          x: vesselRig.root.position.x, y: vesselRig.root.position.y, z: vesselRig.root.position.z,
+          color: "#82c9a2", radius: 1.25, armed: true, hovered: state.hoverTarget?.type === "hero"
         });
       } else {
         const mode = sk.target === "all" ? "all" : sk.target === "random" ? "random" : "single";
@@ -2506,7 +2477,7 @@ function animate() {
           const p = enemyRigs[i].root.position;
           pts.push(p);
           const hov = state.hoverTarget?.type === "enemy" && (mode !== "single" || state.hoverTarget.idx === i);
-          ringCfgs.push({ x: p.x, z: p.z, color: col, radius: state.enemies[i].isBoss ? 1.55 : 1.1, armed: true, hovered: hov });
+          ringCfgs.push({ x: p.x, y: p.y, z: p.z, color: col, radius: state.enemies[i].isBoss ? 1.75 : 1.25, armed: true, hovered: hov });
         }
         if (mode === "all" || mode === "random") {
           aoePts = pts;
@@ -2515,12 +2486,12 @@ function animate() {
       }
     } else if (state.inspected) {
       if (state.inspected.type === "hero") {
-        ringCfgs.push({ x: vesselRig.root.position.x, z: vesselRig.root.position.z, color: "#e2b862", radius: 1.05, armed: false });
+        ringCfgs.push({ x: vesselRig.root.position.x, y: vesselRig.root.position.y, z: vesselRig.root.position.z, color: "#e2b862", radius: 1.15, armed: false });
       } else {
         const rig = enemyRigs[state.inspected.idx];
         const en = state.enemies[state.inspected.idx];
         if (rig && en?.hp > 0) {
-          ringCfgs.push({ x: rig.root.position.x, z: rig.root.position.z, color: en.isBoss ? "#fae09e" : "#cf5b61", radius: en.isBoss ? 1.5 : 1.05, armed: false });
+          ringCfgs.push({ x: rig.root.position.x, y: rig.root.position.y, z: rig.root.position.z, color: en.isBoss ? "#fae09e" : "#cf5b61", radius: en.isBoss ? 1.65 : 1.18, armed: false });
         }
       }
     }
@@ -2530,8 +2501,7 @@ function animate() {
     arena.updateFloorRings([]);
   }
 
-  if (useBloom && composer) composer.render();
-  else renderer.render(scene, camera);
+  renderer.render(scene, camera);
 }
 
 // ===== STATIC BUTTON WIRING =====

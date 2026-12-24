@@ -98,9 +98,8 @@ export class VfxEngine {
       this.ringGeo,
       new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false })
     );
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.position.set(pos.x, 0.08, pos.z);
-    mesh.scale.setScalar(0.25);
+    mesh.position.set(pos.x, pos.y + 0.05, (pos.z || 0) + 0.04);
+    mesh.scale.set(0.25, 0.10, 1);
     this.group.add(mesh);
     this.rings.push({ mesh, maxRadius, life: 0, dur });
   }
@@ -205,7 +204,7 @@ export class VfxEngine {
       }
       const u = r.life / r.dur;
       const sc = 0.25 + (r.maxRadius - 0.25) * (1 - Math.pow(1 - u, 3));
-      r.mesh.scale.setScalar(sc);
+      r.mesh.scale.set(sc, sc * 0.38, 1);
       r.mesh.material.opacity = (1 - u) * 0.9;
     }
 
